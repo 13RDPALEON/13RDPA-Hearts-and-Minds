@@ -62,6 +62,9 @@ class HAM_Logistics
 			if (!cell.IsMasterPlayer())
 				continue;
 
+			// Le cycle d'entretien est long : le délai et la tâche suivent les stocks à chaque passage.
+			CheckHold(cell);
+
 			cell.m_fCycleLeft -= dt;
 			if (cell.m_fCycleLeft <= 0)
 			{
@@ -265,7 +268,10 @@ class HAM_Logistics
 		if (HoldsAboveThresholds(cell.m_Stock))
 		{
 			if (cell.m_fGraceLeft >= 0)
+			{
 				HAM_Mission.Notify("Ravitaillement", string.Format("%1 est ravitaillé : le délai de grâce est levé.", cell.m_sName), 6);
+				HAM_Mission.MarkClientsDirty();
+			}
 
 			cell.m_fGraceLeft = -1;
 			ClearDemandTask(cell.m_sName);
@@ -278,6 +284,7 @@ class HAM_Logistics
 			cell.m_fGraceLeft = settings.m_fGraceMinutes * 60;
 			int minutes = Math.Round(settings.m_fGraceMinutes);
 			HAM_Mission.Notify("Ravitaillement", string.Format("%1 passe sous ses seuils : %2 min pour livrer avant de perdre la zone.", cell.m_sName, minutes), 10);
+			HAM_Mission.MarkClientsDirty();
 		}
 
 		ShowDemandTask(cell);

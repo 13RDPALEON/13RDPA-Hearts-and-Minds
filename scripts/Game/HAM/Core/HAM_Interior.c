@@ -130,9 +130,9 @@ class HAM_Interior
 		for (int attempt = 0; attempt < 40; attempt++)
 		{
 			vector localPos;
-			localPos[0] = Math.RandomFloat(localMins[0], localMaxs[0]);
-			localPos[2] = Math.RandomFloat(localMins[2], localMaxs[2]);
-			localPos[1] = localMins[1] + Math.RandomInt(0, floors) * (height / floors) + EYE_HEIGHT;
+			localPos[0] = HAM_Util.RandomFloatSpan(localMins[0], localMaxs[0]);
+			localPos[2] = HAM_Util.RandomFloatSpan(localMins[2], localMaxs[2]);
+			localPos[1] = localMins[1] + HAM_Util.RandomIntSpan(0, floors) * (height / floors) + EYE_HEIGHT;
 			vector worldPos = building.CoordToParent(localPos);
 
 			TraceParam down = new TraceParam();

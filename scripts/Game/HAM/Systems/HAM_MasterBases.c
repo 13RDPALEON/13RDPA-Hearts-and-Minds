@@ -253,6 +253,34 @@ class HAM_MasterBases
 	protected static const ResourceName REPAIR_RAMP = "{74FAABE8512145EF}Prefabs/Structures/Industrial/Repair/RampVehicle_01/RampVehicle_01_metal.et";
 	protected static const float PREFAB_SEARCH = 200;
 	protected static ref map<string, float> s_mExplainAt;
+	protected static ref array<IEntity> s_aScriptSpawned;
+
+	//------------------------------------------------------------------------------------------------
+	//! Seulement les préfabs posés par le script. Ceux du monde ne sont jamais réécrits.
+	static void NoteScriptSpawn(IEntity ent)
+	{
+		if (!ent)
+			return;
+
+		if (!s_aScriptSpawned)
+			s_aScriptSpawned = {};
+
+		if (s_aScriptSpawned.Find(ent) < 0)
+			s_aScriptSpawned.Insert(ent);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	static bool WasScriptSpawned(IEntity ent)
+	{
+		return ent && s_aScriptSpawned && s_aScriptSpawned.Find(ent) >= 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Même composition déjà dans le monde, même si le préfixe E_ diffère.
+	static bool SameCompositionNear(string prefab, vector pos, float radius)
+	{
+		return TakeExisting(prefab, pos, radius) != null;
+	}
 
 	//------------------------------------------------------------------------------------------------
 	//! Prefab posé par H&M (caserne, carburant, QG). Pas une construction du joueur.
@@ -540,6 +568,23 @@ class HAM_MasterBases
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Base incluse dans un préfab du monde : on la tait, on ne l'efface pas.
+	protected static void SilenceNestedBases(IEntity post)
+	{
+		if (!post)
+			return;
+
+		array<IEntity> drop = {};
+		CollectNestedBases(post, post, drop);
+		foreach (IEntity extra : drop)
+		{
+			SCR_CampaignMilitaryBaseComponent nested = SCR_CampaignMilitaryBaseComponent.Cast(extra.FindComponent(SCR_CampaignMilitaryBaseComponent));
+			if (nested)
+				SilenceForeignBase(nested);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected static void CollectNestedBases(IEntity node, IEntity root, notnull array<IEntity> drop)
 	{
 		if (!node)
@@ -753,7 +798,6 @@ class HAM_MasterBases
 		if (!best)
 			return null;
 
-		HAM_Util.Forget(best);
 		return best;
 	}
 
@@ -763,11 +807,18 @@ class HAM_MasterBases
 		vector pos = cell.Pos();
 		int radius = Math.Round(cell.m_Master.Radius());
 		IEntity post = KeepComposition(COMMAND_POST, COMMAND_POST_PLAYER, pos, pos, 0, 16, "poste " + cell.m_sName);
-		IEntity logic = FindPrefabBase(post);
-		if (logic)
-			HAM_Util.Delete(logic);
+		if (WasScriptSpawned(post))
+		{
+			IEntity logic = FindPrefabBase(post);
+			if (logic)
+				HAM_Util.Delete(logic);
 
-		RemoveNestedBases(post);
+			RemoveNestedBases(post);
+		}
+		else if (post)
+		{
+			SilenceNestedBases(post);
+		}
 
 		OpenBuilt(post);
 
@@ -1132,7 +1183,7 @@ class HAM_MasterBases
 			ScheduleBarracksCap(barracks, cell.m_Master.m_bPlayer);
 		}
 		else if (type == HAM_EMasterType.RADIO)
-			PlaceProp(link, ANTENNA, pos, pos + Vector(14, 0, 6), 0, 6);
+			HookSlaveRadio(cell.m_Master);
 		else if (type == HAM_EMasterType.HIDEOUT)
 			cell.m_Master.m_Cache = PlaceHideout(cell.Pos(), cell.m_Master.Radius(), cell.m_sName);
 		else if (type == HAM_EMasterType.BASE)
@@ -1162,6 +1213,7 @@ class HAM_MasterBases
 		{
 			kept = HAM_Util.Spawn(prefab, pos, yaw);
 			spawned = true;
+			NoteScriptSpawn(kept);
 		}
 
 		if (!kept)
@@ -1183,6 +1235,7 @@ class HAM_MasterBases
 		{
 			prop = HAM_Util.Spawn(prefab, pos, yaw);
 			spawned = true;
+			NoteScriptSpawn(prop);
 		}
 
 		if (!prop)
@@ -1252,11 +1305,9 @@ class HAM_MasterBases
 			return;
 		}
 
-		ClearRadioFlags(slave.Pos());
-		HAM_Save.KeepWorldBuilt(RadioRoot(radio));
 		HAM_RadioLink.RememberAntenna(radio);
 		HAM_RadioLink.Apply(radio);
-		HAM_Util.Info(string.Format("Radio esclave %1 : antenne déjà posée branchée", slave.m_Def.m_sName));
+		HAM_Util.Info(string.Format("Radio %1 : antenne du monde branchée, préfab laissé en place", slave.m_Def.m_sName));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1277,7 +1328,7 @@ class HAM_MasterBases
 		s_mRadioTries.Set(name, tries);
 		if (tries >= 6)
 		{
-			PlaceMissingRadio(slave);
+			Print(string.Format("[13RDPA H&M] Radio %1 : antenne du monde non trouvée, aucune pose de remplacement", slave.m_Def.m_sName), LogLevel.WARNING);
 			return;
 		}
 
@@ -1314,83 +1365,9 @@ class HAM_MasterBases
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! L'antenne utile est souvent une pièce de la composition. On sauve la composition.
-	protected static IEntity RadioRoot(IEntity radio)
-	{
-		if (!radio)
-			return null;
-
-		IEntity parent = radio.GetParent();
-		if (!parent || !parent.GetPrefabData())
-			return radio;
-
-		if (parent.GetPrefabData().GetPrefabName().Contains("Antenna_S_US"))
-			return parent;
-
-		return radio;
-	}
-
-	//------------------------------------------------------------------------------------------------
 	static bool HasPlacedRadio(vector pos)
 	{
 		return FindPlacedRadio(pos) != null;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! Le calque n'a pas fourni d'antenne. On en pose une, et la sauvegarde la reprend.
-	protected static void PlaceMissingRadio(HAM_Point slave)
-	{
-		if (!slave || !slave.m_Def)
-			return;
-
-		ClearRadioFlags(slave.Pos());
-		IEntity radio = HAM_Util.Spawn(ANTENNA, slave.Pos(), 0);
-		if (!radio)
-		{
-			Print(string.Format("[13RDPA H&M] Pas de radio déjà posée pour %1 : pose impossible", slave.m_Def.m_sName), LogLevel.WARNING);
-			return;
-		}
-
-		HAM_Save.KeepWorldBuilt(radio);
-		HAM_RadioLink.RememberAntenna(radio);
-		HAM_RadioLink.Apply(radio);
-		HAM_Util.Info(string.Format("Radio esclave %1 : antenne reposée et sauvée", slave.m_Def.m_sName));
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected static ref array<IEntity> s_aRadioFlags;
-
-	//------------------------------------------------------------------------------------------------
-	protected static bool SeeRadioFlag(IEntity ent)
-	{
-		if (!ent || !ent.GetPrefabData())
-			return true;
-
-		string name = ent.GetPrefabData().GetPrefabName();
-		if (name.Contains("HAM_Slave") || name.Contains("FlagPole_01_empty"))
-			s_aRadioFlags.Insert(ent);
-
-		return true;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! Ancien drapeau d'esclave collé au centre de la tour. Il ne remplace pas l'antenne.
-	protected static void ClearRadioFlags(vector pos)
-	{
-		BaseWorld world = GetGame().GetWorld();
-		if (!world)
-			return;
-
-		s_aRadioFlags = {};
-		world.QueryEntitiesBySphere(pos, 8, SeeRadioFlag);
-		foreach (IEntity flag : s_aRadioFlags)
-		{
-			if (!flag)
-				continue;
-
-			HAM_Util.Forget(flag);
-			HAM_Util.Delete(flag);
-		}
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1526,6 +1503,7 @@ class HAM_MasterBases
 		{
 			prop = HAM_Util.Spawn(prefab, pos, yaw);
 			spawned = true;
+			NoteScriptSpawn(prop);
 		}
 
 		if (!prop)
@@ -1773,7 +1751,7 @@ class HAM_MasterBases
 			return;
 
 		GetGame().GetCallqueue().CallLater(OpenBuiltLater, 1200, false, ent, factionKey);
-		if (!factionKey.IsEmpty())
+		if (!factionKey.IsEmpty() && WasScriptSpawned(ent))
 			GetGame().GetCallqueue().CallLater(ReinforceCamp, 2800, false, ent, factionKey);
 	}
 
@@ -1782,6 +1760,29 @@ class HAM_MasterBases
 	{
 		if (!ent)
 			return;
+
+		// Préfab posé dans le monde : on s'en sert, on ne recrée pas ses pièces.
+		if (!WasScriptSpawned(ent))
+		{
+			SCR_CampaignBuildingCompositionComponent placed = SCR_CampaignBuildingCompositionComponent.Cast(ent.FindComponent(SCR_CampaignBuildingCompositionComponent));
+			if (placed)
+				placed.SetInteractionLockServer(false);
+
+			SCR_CampaignMilitaryBaseComponent placedBase = HAM_Mission.FindBaseNear(ent.GetOrigin(), 2500);
+			if (placedBase)
+			{
+				IEntity provider = ProviderNear(placedBase.GetOwner().GetOrigin());
+				if (!provider)
+					provider = placedBase.GetOwner();
+
+				if (placed)
+					placed.SetProviderEntity(provider);
+
+				BindServices(ent, placedBase);
+			}
+
+			return;
+		}
 
 		DropBakedDuplicates(ent);
 		RemoveNestedBases(ent);
@@ -2136,6 +2137,7 @@ modded class SCR_CampaignMilitaryBaseComponent
 
 	// Portée plancher imposée par H&M. RecalculateRadioRange ne doit pas la redescendre.
 	protected float m_fHAM_RadioFloor;
+	protected int m_iHAM_RadioDefer;
 
 	// La clé posée par SetEncryptionKey ne part pas toujours au client. On la réplique à part.
 	[RplProp(onRplName: "HAM_ApplyRadioKey")]
@@ -2200,6 +2202,22 @@ modded class SCR_CampaignMilitaryBaseComponent
 
 		if (range < 100)
 			return;
+
+		IEntity radioOwner = null;
+		if (m_RadioComponent)
+			radioOwner = m_RadioComponent.GetOwner();
+
+		if (radioOwner && !HAM_Util.IdOf(radioOwner).IsValid())
+		{
+			if (m_iHAM_RadioDefer >= 20 || !GetGame() || !GetGame().GetCallqueue())
+				return;
+
+			m_iHAM_RadioDefer++;
+			GetGame().GetCallqueue().CallLater(HAM_PublishRadio, 150, false, range, key);
+			return;
+		}
+
+		m_iHAM_RadioDefer = 0;
 
 		m_fHAM_RadioFloor = range;
 		if (m_RadioComponent)

@@ -90,7 +90,9 @@ class HAM_Units
 	static ref array<ResourceName> s_aIedProps;
 
 	// Objets des missions secondaires
-	static const ResourceName MISSION_TOWER = "{6A004A8F0571D456}Prefabs/Structures/Infrastructure/Towers/TransmitterTower_01/TransmitterTower_01_small.et";
+	// Tour de mission. Le prefab éditeur vanilla n'a pas de zone de dégâts, et la base
+	// de jeu cherche des colliders FireGeo absents du mesh : une charge ne la touche pas.
+	static const ResourceName MISSION_TOWER = "{A651D9004CC1D401}Prefabs/HAM/Missions/HAM_MissionTower.et";
 	static const ResourceName MISSION_CACHE = "{29F2FAA1F49B7E20}Prefabs/HAM/Missions/HAM_Cache.et";
 	static const ResourceName MISSION_CHECKPOINT = "{A870787967D4D18D}PrefabsEditable/Auto/Compositions/Slotted/SlotRoadSmall/E_Checkpoint_S_US_01.et";
 	static const ResourceName MISSION_HOSTAGE = "{C1A10001A11C0005}Prefabs/Characters/Factions/CIV/HAM/HAM_CIV_Hostage.et";

@@ -77,23 +77,7 @@ modded class SCR_GadgetManagerComponent
 	{
 		SCR_GadgetComponent gadget = SCR_GadgetComponent.Cast(item.FindComponent(SCR_GadgetComponent));
 		if (gadget && gadget.HAM_IsListenOnly())
-		{
-			if (!m_VONController && GetGame().GetPlayerController())
-				m_VONController = SCR_VONController.Cast(GetGame().GetPlayerController().FindComponent(SCR_VONController));
-
-			SCR_RadioComponent radioGadget = SCR_RadioComponent.Cast(gadget);
-			if (!radioGadget || !m_VONController)
-				return;
-
-			BaseRadioComponent radioComp = radioGadget.GetRadioComponent();
-			if (!radioComp || radioComp.TransceiversCount() < 1)
-				return;
-
-			SCR_VONEntryRadio radioEntry = new SCR_VONEntryRadio();
-			radioEntry.SetRadioEntry(radioComp.GetTransceiver(0), 100, gadget);
-			m_VONController.AddEntry(radioEntry);
 			return;
-		}
 
 		super.OnItemAdded(item, storageOwner);
 	}

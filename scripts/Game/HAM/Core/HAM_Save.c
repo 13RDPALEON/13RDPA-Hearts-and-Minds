@@ -866,10 +866,14 @@ class HAM_Save
 
 		foreach (HAM_Cell check : HAM_Mission.s_aCells)
 		{
-			if (check.IsMasterPlayer())
+			if (!check.IsMasterPlayer())
+			{
+				check.m_fGraceLeft = -1;
 				continue;
+			}
 
-			check.m_fGraceLeft = -1;
+			// La sauvegarde peut encore porter un délai alors que les stocks couvrent les seuils.
+			HAM_Logistics.CheckHold(check);
 		}
 
 		int convoyCount;
@@ -1266,8 +1270,11 @@ class HAM_Save
 			if (HAM_MasterBases.SystemPrefabNear(built.m_sPrefab, built.m_vPos, 20))
 				continue;
 
+			if (HAM_MasterBases.SameCompositionNear(built.m_sPrefab, built.m_vPos, 30))
+				continue;
+
 			// Le mât de secours ne se rajoute pas si la composition du calque est là.
-			if (built.m_sPrefab.Contains("Antenna_01") && HAM_MasterBases.HasPlacedRadio(built.m_vPos))
+			if (built.m_sPrefab.Contains("Antenna") && HAM_MasterBases.HasPlacedRadio(built.m_vPos))
 				continue;
 
 			if (built.m_Entity && !HAM_Util.IsDead(built.m_Entity))
@@ -1280,11 +1287,14 @@ class HAM_Save
 			if (already)
 			{
 				ApplyBuiltTransform(built, already);
-				HAM_Util.Forget(already);
+				if (HAM_MasterBases.WasScriptSpawned(already))
+					HAM_Util.Forget(already);
+
 				continue;
 			}
 
 			IEntity spawned = HAM_Util.Spawn(built.m_sPrefab, built.m_vPos, built.m_fYaw);
+			HAM_MasterBases.NoteScriptSpawn(spawned);
 			if (!spawned)
 				continue;
 

@@ -1,7 +1,7 @@
 //------------------------------------------------------------------------------------------------
-// Canaux radio. On ne crée pas d'émetteur : une liste de fréquences règle celui du préfab.
+// Canaux radio. On n'ajoute pas de poste : une liste de fréquences sur le poste déjà porté.
 // Pav. numérique 1 ajoute un canal, Pav. numérique 2 retire le dernier ajouté.
-// Le fichier ne garde que le dernier réglage de chaque joueur et de chaque radio.
+// Régler un canal créé n'écrit que ce canal, et seulement le TX0 de ce poste.
 //------------------------------------------------------------------------------------------------
 
 class HAM_RadioChannels
@@ -16,8 +16,6 @@ class HAM_RadioChannels
 	// A / E : un saut de 5,0 MHz (5 000 kHz), pas le pas fin de 0,1.
 	static const int COARSE_KHZ = 5000;
 	protected static const float RADIO_RANGE = 20000;
-	// Poste d'écoute du canal ajouté. Le poste du joueur n'est pas retouché.
-	protected static const ResourceName LISTEN_RADIO = "{508AB2013EEE1E00}Prefabs/Items/Equipment/Radios/Radio_ANPRC68.et";
 	protected static const int MAX_CREATED = 32;
 
 	protected static bool s_bStarted;
@@ -81,6 +79,14 @@ class HAM_RadioChannels
 			return;
 
 		Start();
+
+		if (ListenOnly(item))
+		{
+			if (GetGame() && GetGame().GetCallqueue())
+				GetGame().GetCallqueue().CallLater(HAM_Util.Delete, 0, false, item);
+
+			return;
+		}
 
 		if (!item.FindComponent(BaseRadioComponent))
 			return;
@@ -222,6 +228,7 @@ class HAM_RadioChannels
 		bool changed = false;
 		foreach (int playerId : ids)
 		{
+			PurgeListenRadios(playerId);
 			IEntity character = players.GetPlayerControlledEntity(playerId);
 			if (!character)
 				continue;
@@ -325,20 +332,9 @@ class HAM_RadioChannels
 
 		if (active >= hardware)
 		{
-			// Canal créé actif : TX0 = freq créée. Ne pas écraser freqs[0].
-			for (int i = 1; i < hardware; i++)
-			{
-				if (i >= freqs.Count())
-					break;
-
-				int live = Snap(KhzFromRaw(LiveFreq(radio, i)));
-				if (live == freqs[i])
-					continue;
-
-				NoteFreq(playerId, i, freqs[i], live, "AbsorbLive");
-				freqs[i] = live;
-				changed = true;
-			}
+			// Un autre poste ne doit pas réécrire le canal créé ni se faire régler.
+			if (FindRadio(playerId) != radio)
+				return false;
 
 			if (active < freqs.Count())
 			{
@@ -431,104 +427,29 @@ class HAM_RadioChannels
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Second poste, même préfab, uniquement pour le canal ajouté. Les émetteurs d'origine ne bougent pas.
-	static IEntity OpenListenRadio(int playerId, IEntity main, int khz)
+	//! Ancien poste d'écoute (ANPRC68 inséré au canal créé). On le retire, on n'en crée plus.
+	protected static void PurgeListenRadios(int playerId)
 	{
-		if (!main || playerId <= 0)
-			return null;
-
-		IEntity listen = FindListenRadio(playerId);
-		if (!listen && Replication.IsServer())
-			listen = SpawnListenRadio(playerId, main);
-
-		if (!listen)
-			return null;
-
-		TuneListenRadio(listen, main, khz, true);
-		return listen;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected static void CloseListenRadio(int playerId)
-	{
-		IEntity listen = FindListenRadio(playerId);
-		if (!listen)
+		if (!Replication.IsServer() || playerId <= 0)
 			return;
 
-		BaseRadioComponent radio = BaseRadioComponent.Cast(listen.FindComponent(BaseRadioComponent));
-		if (radio)
-			radio.SetPower(false);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected static IEntity SpawnListenRadio(int playerId, IEntity main)
-	{
-		PlayerManager players = GetGame().GetPlayerManager();
-		if (!players)
-			return null;
-
-		IEntity character = players.GetPlayerControlledEntity(playerId);
-		if (!character)
-			return null;
-
-		Resource resource = Resource.Load(LISTEN_RADIO);
-		if (!resource || !resource.IsValid())
-			return null;
-
-		EntitySpawnParams params = new EntitySpawnParams();
-		params.TransformMode = ETransformMode.WORLD;
-		params.Transform[3] = character.GetOrigin();
-		IEntity spawned = GetGame().SpawnEntityPrefab(resource, character.GetWorld(), params);
-		if (!spawned)
-			return null;
-
-		SCR_GadgetComponent gadget = SCR_GadgetComponent.Cast(spawned.FindComponent(SCR_GadgetComponent));
-		if (gadget)
-			gadget.HAM_MarkListenOnly();
-
-		spawned.SetFlags(EntityFlags.VISIBLE, false);
-		Physics phys = spawned.GetPhysics();
-		if (phys)
-			phys.SetActive(ActiveState.INACTIVE);
-
-		SCR_InventoryStorageManagerComponent inventory = SCR_InventoryStorageManagerComponent.Cast(character.FindComponent(SCR_InventoryStorageManagerComponent));
-		if (!inventory || !inventory.TryInsertItem(spawned, EStoragePurpose.PURPOSE_ANY))
-			character.AddChild(spawned, -1);
-
-		return spawned;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected static void TuneListenRadio(IEntity listen, IEntity main, int khz, bool powered)
-	{
-		BaseRadioComponent radio = BaseRadioComponent.Cast(listen.FindComponent(BaseRadioComponent));
-		BaseRadioComponent source = BaseRadioComponent.Cast(main.FindComponent(BaseRadioComponent));
-		if (!radio)
-			return;
-
-		if (source)
-			radio.SetEncryptionKey(source.GetEncryptionKey());
-
-		radio.SetPower(powered);
-		int count = radio.TransceiversCount();
-		for (int i = 0; i < count; i++)
+		for (int n = 0; n < 4; n++)
 		{
-			BaseTransceiver transceiver = radio.GetTransceiver(i);
-			if (!transceiver)
-				continue;
+			IEntity listen = FindListenRadio(playerId);
+			if (!listen)
+				return;
 
-			if (i == 0)
-			{
-				int sample = transceiver.GetFrequency();
-				int next = ScaleFreq(sample, khz);
-				NoteFreq(PlayerOfRadio(main), 0, sample, next, "TuneListenRadio");
-				transceiver.SetFrequency(next);
-				transceiver.SetRange(RADIO_RANGE);
-				continue;
-			}
-
-			transceiver.SetRange(0);
+			HAM_Util.Delete(listen);
 		}
+	}
+
+	protected static bool ListenOnly(IEntity radio)
+	{
+		if (!radio)
+			return false;
+
+		SCR_GadgetComponent gadget = SCR_GadgetComponent.Cast(radio.FindComponent(SCR_GadgetComponent));
+		return gadget && gadget.HAM_IsListenOnly();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -548,21 +469,31 @@ class HAM_RadioChannels
 		int sample = LiveFreq(radio, 0);
 		s_bApplying = true;
 
-		// Canal créé : un second poste écoute cette fréquence. Les émetteurs du poste
-		// du joueur restent sur les canaux de base.
+		int ownerId = PlayerOfRadio(radio);
+		if (ownerId > 0)
+			PurgeListenRadios(ownerId);
+
+		// Canal créé : seul TX0 du poste en main. Les autres TX et les autres radios restent.
 		if (active >= hardware && active < freqs.Count())
 		{
-			int ownerId = PlayerOfRadio(radio);
-			if (ownerId > 0)
-				OpenListenRadio(ownerId, radio, freqs[active]);
+			if (ownerId <= 0 || FindRadio(ownerId) != radio)
+			{
+				s_bApplying = false;
+				return;
+			}
+			BaseTransceiver talk = component.GetTransceiver(0);
+			if (talk)
+			{
+				int next = ScaleFreq(sample, freqs[active]);
+				NoteFreq(ownerId, 0, talk.GetFrequency(), next, "ApplyRow");
+				talk.SetFrequency(next);
+				if (talk.GetRange() < RADIO_RANGE)
+					talk.SetRange(RADIO_RANGE);
+			}
 
 			s_bApplying = false;
 			return;
 		}
-
-		int ownerId = PlayerOfRadio(radio);
-		if (ownerId > 0)
-			CloseListenRadio(ownerId);
 
 		for (int i = 0; i < hardware; i++)
 		{
@@ -740,7 +671,7 @@ class HAM_RadioChannels
 		if (gadgets)
 		{
 			IEntity held = gadgets.GetHeldGadget();
-			if (held && held.FindComponent(BaseRadioComponent))
+			if (held && held.FindComponent(BaseRadioComponent) && !ListenOnly(held))
 				return held;
 		}
 
@@ -1096,10 +1027,8 @@ class HAM_RadioChannels
 		{
 			array<int> parsed = {};
 			ReadFreqs(freqs, parsed);
-			int playerId = SCR_PlayerController.GetLocalPlayerId();
-			IEntity radio = FindRadio(playerId);
-			if (radio && active < parsed.Count())
-				OpenListenRadio(playerId, radio, parsed[active]);
+			if (active < parsed.Count())
+				ApplyTalk(prefab, parsed[active]);
 
 			RefreshOpenWheel(prefab);
 			return;
@@ -1186,44 +1115,32 @@ class HAM_RadioChannels
 		PushSync(playerId, row);
 	}
 
-	static void ApplyTalk(string prefab, int khz, bool createdRange)
+	static void ApplyTalk(string prefab, int khz)
 	{
 		int playerId = SCR_PlayerController.GetLocalPlayerId();
 		IEntity radio = FindRadio(playerId);
-		if (!radio || PrefabOf(radio) != prefab)
+		if (!radio || PrefabOf(radio) != prefab || ListenOnly(radio))
 			return;
 
 		BaseRadioComponent component = BaseRadioComponent.Cast(radio.FindComponent(BaseRadioComponent));
 		if (!component)
 			return;
 
-		int ownerId = PlayerOfRadio(radio);
-		if (ownerId <= 0)
-			return;
-
-		IEntity listen = OpenListenRadio(ownerId, radio, khz);
-		if (!listen)
-			return;
-
-		BaseRadioComponent extra = BaseRadioComponent.Cast(listen.FindComponent(BaseRadioComponent));
-		if (!extra)
-			return;
-
-		BaseTransceiver talk = extra.GetTransceiver(0);
+		BaseTransceiver talk = component.GetTransceiver(0);
 		if (!talk)
 			return;
 
 		int sample = talk.GetFrequency();
 		int next = ScaleFreq(sample, khz);
-		NoteFreq(ownerId, 0, sample, next, "ApplyTalk");
+		NoteFreq(PlayerOfRadio(radio), 0, sample, next, "ApplyTalk");
 		talk.SetFrequency(next);
-		talk.SetRange(RADIO_RANGE);
-		extra.SetPower(true);
+		if (talk.GetRange() < RADIO_RANGE)
+			talk.SetRange(RADIO_RANGE);
 	}
 
 	static void UseCreated(string prefab, int index, int khz)
 	{
-		ApplyTalk(prefab, khz, true);
+		ApplyTalk(prefab, khz);
 		SCR_PlayerController player = SCR_PlayerController.Cast(GetGame().GetPlayerController());
 		if (!player)
 			return;
@@ -1591,23 +1508,8 @@ class HAM_RadioChannels
 			return;
 
 		BaseTransceiver transceiver = component.GetTransceiver(0);
-		IEntity listen = FindListenRadio(playerId);
-		SCR_GadgetComponent listenGadget;
-		if (listen)
-		{
-			BaseRadioComponent listenRadio = BaseRadioComponent.Cast(listen.FindComponent(BaseRadioComponent));
-			if (listenRadio && listenRadio.GetTransceiver(0))
-			{
-				transceiver = listenRadio.GetTransceiver(0);
-				listenGadget = SCR_GadgetComponent.Cast(listen.FindComponent(SCR_GadgetComponent));
-			}
-		}
-
 		if (!transceiver)
 			return;
-
-		if (listenGadget)
-			gadget = listenGadget;
 
 		for (int i = hardware; i < freqs.Count(); i++)
 		{
@@ -2197,7 +2099,7 @@ class HAM_VONChannelEntry : SCR_VONEntryRadio
 
 			m_iKhz = next;
 			if (IsActive())
-				HAM_RadioChannels.ApplyTalk(m_sPrefab, m_iKhz, true);
+				HAM_RadioChannels.ApplyTalk(m_sPrefab, m_iKhz);
 
 			SendTune();
 		}

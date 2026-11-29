@@ -411,8 +411,13 @@ class HAM_BuildingGarrison
         if (maxZ <= minZ) { minZ = localMins[2] * 0.5; maxZ = localMaxs[2] * 0.5; }
 
         vector localPos;
-        localPos[0] = Math.RandomFloatInclusive(minX, maxX);
-        localPos[2] = Math.RandomFloatInclusive(minZ, maxZ);
+        localPos[0] = minX;
+        if (minX != maxX)
+            localPos[0] = Math.RandomFloatInclusive(minX, maxX);
+
+        localPos[2] = minZ;
+        if (minZ != maxZ)
+            localPos[2] = Math.RandomFloatInclusive(minZ, maxZ);
 
         float localHeight = localMaxs[1] - localMins[1];
         float floorHeight = 3.5;

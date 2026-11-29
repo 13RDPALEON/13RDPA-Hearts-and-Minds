@@ -25,14 +25,26 @@ modded class SCR_EditorManagerEntity
             HAM_LogEditor(string.Format("[13RDPA H&M] Éditeur ouverture, joueur %1, mode %2", HAM_Util.PlayerTag(GetPlayerID()), typename.EnumToString(EEditorMode, GetCurrentMode())));
 
         super.Open(showErrorNotification);
+        HAM_WatchEditorClose();
     }
 
-    override void Close(bool showErrorNotification = true)
+    //! Le jeu du 26 novembre ne laisse plus remplacer Close(bool). On écoute la fermeture serveur.
+    protected void HAM_WatchEditorClose()
     {
-        if (IsOpened())
-            HAM_LogEditor(string.Format("[13RDPA H&M] Éditeur fermeture, joueur %1, mode %2", HAM_Util.PlayerTag(GetPlayerID()), typename.EnumToString(EEditorMode, GetCurrentMode())));
+        if (!IsAuthority())
+            return;
 
-        super.Close(showErrorNotification);
+        ScriptInvoker closed = GetOnClosedServer();
+        if (!closed)
+            return;
+
+        closed.Remove(HAM_OnEditorClosed);
+        closed.Insert(HAM_OnEditorClosed);
+    }
+
+    protected void HAM_OnEditorClosed()
+    {
+        HAM_LogEditor(string.Format("[13RDPA H&M] Éditeur fermeture, joueur %1, mode %2", HAM_Util.PlayerTag(GetPlayerID()), typename.EnumToString(EEditorMode, GetCurrentMode())));
     }
 
     override void SetCurrentMode(EEditorMode mode)

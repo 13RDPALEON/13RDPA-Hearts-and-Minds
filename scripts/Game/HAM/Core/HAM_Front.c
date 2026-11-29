@@ -338,12 +338,25 @@ class HAM_Front
 					HAM_Credit.CreditCamp(held.m_Def.m_sName, cell.m_sName, HAM_MasterBases.CampMen(), "camp déjà tenu");
 			}
 
-			cell.m_fGraceLeft = settings.m_fGraceMinutes * 60;
 			cell.m_fCycleLeft = settings.m_fCycleMinutes * 60;
-			int graceMinutes = Math.Round(settings.m_fGraceMinutes);
-			string message = string.Format("Maître de %1 pris. Prenez ses esclaves et livrez eau, nourriture et munitions avant %2 min.", cell.m_sName, graceMinutes);
-			if (cell.m_aSlaves.IsEmpty())
-				message = string.Format("Maître de %1 pris. Livrez eau, nourriture et munitions avant %2 min.", cell.m_sName, graceMinutes);
+			string message = string.Format("Maître de %1 pris.", cell.m_sName);
+			if (!cell.m_aSlaves.IsEmpty())
+				message = string.Format("Maître de %1 pris. Prenez ses esclaves.", cell.m_sName);
+
+			// Les camps versent leurs hommes avant ce test : des stocks déjà au-dessus des seuils ne lancent pas le délai.
+			if (HAM_Logistics.HoldsAboveThresholds(cell.m_Stock))
+			{
+				cell.m_fGraceLeft = -1;
+				HAM_Logistics.ClearDemand(cell);
+				message = message + " Les seuils d'eau, de vivres, de munitions et d'hommes sont déjà couverts.";
+			}
+			else
+			{
+				cell.m_fGraceLeft = settings.m_fGraceMinutes * 60;
+				HAM_Logistics.CheckHold(cell);
+				int graceMinutes = Math.Round(settings.m_fGraceMinutes);
+				message = message + string.Format(" Livrez eau, vivres, munitions et hommes avant %1 min.", graceMinutes);
+			}
 
 			HAM_Mission.Notify("Zone prise", message, 12);
 		}

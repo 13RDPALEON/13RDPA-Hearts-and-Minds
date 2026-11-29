@@ -1,5 +1,5 @@
 GenericEntity : "{5879D8E9C56E358D}Prefabs/Items/Core/Radio_base.et" {
- ID "508AB2013EEE1E00"
+ ID "D69684663E89D6EA"
  components {
   BaseRadioComponent "{5A30BAE7673C63CA}" {
    "Encryption key" "coldBorscht"

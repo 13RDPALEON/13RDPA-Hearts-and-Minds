@@ -1034,6 +1034,41 @@ class HAM_SideMissions
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Charge ou mine détruite à côté de la tour de mission. Le mesh n'a pas le FireGeo
+	//! que le prefab vanilla réclame : on applique le dégât explosif sur la zone par défaut.
+	static void DamageTowerNear(IEntity blast)
+	{
+		if (!Replication.IsServer() || !blast || !s_aMissions)
+			return;
+
+		vector origin = blast.GetOrigin();
+		foreach (HAM_SideMission mission : s_aMissions)
+		{
+			if (!mission || mission.m_eKind != HAM_EMissionKind.TOWER || !mission.m_Target)
+				continue;
+
+			if (vector.Distance(mission.m_Target.GetOrigin(), origin) > 30)
+				continue;
+
+			DamageManagerComponent damage = DamageManagerComponent.Cast(mission.m_Target.FindComponent(DamageManagerComponent));
+			if (!damage || damage.GetState() == EDamageState.DESTROYED)
+				continue;
+
+			HitZone zone = damage.GetDefaultHitZone();
+			if (!zone)
+				continue;
+
+			for (int n = 0; n < 8; n++)
+			{
+				if (damage.GetState() == EDamageState.DESTROYED)
+					break;
+
+				zone.HandleDamage(400, EDamageType.EXPLOSIVE, blast);
+			}
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected static void TickDestroy(HAM_SideMission mission, string successReason, string goneReason)
 	{
 		if (!mission.m_Target)

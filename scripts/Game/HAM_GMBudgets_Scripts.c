@@ -92,7 +92,7 @@ modded class SCR_BudgetEditorComponent {
 			if (enabled)
 				maxBudget.SetBudgetValue(m_HAM_GMBudget_OriginalMaxBudgets.Get(maxBudget.GetBudgetType()));
 			else
-				maxBudget.SetBudgetValue(m_HAM_GMBudget_OriginalMaxBudgets.Get(maxBudget.GetBudgetType()) * 500);
+				maxBudget.SetBudgetValue(HAM_NoLimits.UNLIMITED);
 		};
 	};
 	

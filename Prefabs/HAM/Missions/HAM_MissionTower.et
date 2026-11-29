@@ -1,0 +1,35 @@
+StaticModelEntity : "{6A004A8F0571D456}Prefabs/Structures/Infrastructure/Towers/TransmitterTower_01/TransmitterTower_01_small.et" {
+ ID "A651D9004CC1D402"
+ components {
+  MeshObject "{A651D9004CC1D403}" {
+   Object "{8947CAE4DBB61659}Assets/Structures/Infrastructure/Towers/TransmitterTower_01/TransmitterTower_01_small.xob"
+  }
+  RigidBody "{A651D9004CC1D404}" {
+   ModelGeometry 1
+   Static 1
+  }
+  SCR_DestructionMultiPhaseComponent "{A651D9004CC1D405}" {
+   Enabled 1
+   "Additional hit zones" {
+    SCR_HitZone Default {
+     "Melee multiplier" 0
+     "Kinetic multiplier" 0
+     "Explosive multiplier" 90
+     "Fragmentation multiplier" 2
+     "Incendiary multiplier" 1
+    }
+   }
+   m_fBaseHealth 2000
+   m_fDamageThresholdMaximum 50000
+   m_DestroySpawnObjects {
+    SCR_ParticleSpawnable "{A651D9004CC1D407}" {
+     m_Particle "{59420DC7DC55F76C}Particles/Props/Dest_Prop_Default_Medium.ptc"
+    }
+   }
+   m_bDeleteAfterFinalPhase 0
+  }
+  RplComponent "{A651D9004CC1D406}" {
+   Enabled 1
+  }
+ }
+}

@@ -144,6 +144,27 @@ class HAM_SiteMapMarkerComponent : ScriptComponent
 		marker.SetWorldPos(origin[0], origin[2]);
 		marker.SetCustomText(site.GetLabel());
 		marker.SetColorEntry(color);
+		int icon = 0;
+		int configId = 0;
+		array<SCR_MapMarkerBase> existing = manager.GetStaticMarkers();
+		if (existing)
+		{
+			foreach (SCR_MapMarkerBase other : existing)
+			{
+				if (!other || other.GetType() != SCR_EMapMarkerType.PLACED_CUSTOM)
+					continue;
+
+				if (other.GetIconEntry() < 0)
+					continue;
+
+				icon = other.GetIconEntry();
+				configId = other.GetMarkerConfigID();
+				break;
+			}
+		}
+
+		marker.SetMarkerConfigID(configId);
+		marker.SetIconEntry(icon);
 		manager.InsertStaticMarker(marker, true, false);
 	}
 }

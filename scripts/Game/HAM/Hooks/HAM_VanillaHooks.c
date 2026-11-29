@@ -740,10 +740,46 @@ class HAM_RadioLink
 //------------------------------------------------------------------------------------------------
 modded class SCR_AntennaServicePointComponent
 {
+	protected bool m_bHAM_AntennaInit;
+
 	override void OnPostInit(IEntity owner)
 	{
+		if (m_bHAM_AntennaInit)
+		{
+			super.OnPostInit(owner);
+			return;
+		}
+
+		if (!GetGame() || !GetGame().GetCallqueue())
+		{
+			m_bHAM_AntennaInit = true;
+			super.OnPostInit(owner);
+			HAM_QueueRadioApply(owner);
+			return;
+		}
+
+		// Après le démarrage réplication, allumer la radio dans cet init envoie
+		// un RPC avant que ScriptedRadioComponent soit enregistré.
+		GetGame().GetCallqueue().CallLater(HAM_FinishAntennaInit, 150, false);
+	}
+
+	protected void HAM_FinishAntennaInit()
+	{
+		if (m_bHAM_AntennaInit)
+			return;
+
+		m_bHAM_AntennaInit = true;
+		IEntity owner = GetOwner();
+		if (!owner)
+			return;
+
 		super.OnPostInit(owner);
-		if (!Replication.IsServer() || !GetGame() || !GetGame().GetCallqueue())
+		HAM_QueueRadioApply(owner);
+	}
+
+	protected void HAM_QueueRadioApply(IEntity owner)
+	{
+		if (!Replication.IsServer() || !owner || !GetGame() || !GetGame().GetCallqueue())
 			return;
 
 		GetGame().GetCallqueue().CallLater(HAM_RadioLink.Apply, 2000, false, owner);
@@ -847,17 +883,60 @@ modded class SCR_CoverageRadioComponent
 {
 	protected static ref array<SCR_CoverageRadioComponent> s_aHAM_Radios;
 
+	protected bool m_bHAM_CoverageInit;
+
 	override void OnInit(IEntity owner)
 	{
-		super.OnInit(owner);
 		if (!s_aHAM_Radios)
 			s_aHAM_Radios = {};
 
 		if (s_aHAM_Radios.Find(this) < 0)
 			s_aHAM_Radios.Insert(this);
 
+		if (!GetGame() || !GetGame().GetCallqueue())
+		{
+			HAM_FinishCoverageInit();
+			return;
+		}
+
+		// Spawn une fois le serveur en ligne : l'init vanilla envoie le RPC
+		// radio avant l'enregistrement du composant.
+		GetGame().GetCallqueue().CallLater(HAM_FinishCoverageInit, 100, false);
+	}
+
+	protected void HAM_FinishCoverageInit()
+	{
+		if (m_bHAM_CoverageInit)
+			return;
+
+		m_bHAM_CoverageInit = true;
+		IEntity owner = GetOwner();
+		if (!owner)
+			return;
+
+		super.OnInit(owner);
 		if (GetGame() && GetGame().GetCallqueue())
 			GetGame().GetCallqueue().CallLater(HAM_PushIfGame, 2000, false);
+	}
+
+	override void OnPostInit(IEntity owner)
+	{
+		if (!GetGame() || !GetGame().GetCallqueue())
+		{
+			super.OnPostInit(owner);
+			return;
+		}
+
+		GetGame().GetCallqueue().CallLater(HAM_FinishCoveragePostInit, 150, false);
+	}
+
+	protected void HAM_FinishCoveragePostInit()
+	{
+		IEntity owner = GetOwner();
+		if (!owner)
+			return;
+
+		super.OnPostInit(owner);
 	}
 
 	override void OnDelete(IEntity owner)

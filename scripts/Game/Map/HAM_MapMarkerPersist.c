@@ -125,8 +125,11 @@ class HAM_MapMarkerPersist
 				marker.SetMarkerFactionFlags(factions[i]);
 			if (i < colors.Count())
 				marker.SetColorEntry(colors[i]);
-			if (i < icons.Count())
-				marker.SetIconEntry(icons[i]);
+			int icon = 0;
+			if (i < icons.Count() && icons[i] >= 0)
+				icon = icons[i];
+
+			marker.SetIconEntry(icon);
 			if (i < rotations.Count())
 				marker.SetRotation(rotations[i]);
 			marker.SetCustomText(texts[i]);

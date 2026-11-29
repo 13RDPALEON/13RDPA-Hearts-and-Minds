@@ -2043,5 +2043,7 @@ modded class SCR_MineDamageManager
 			return;
 
 		HAM_Devices.OnDeviceDestroyed(GetOwner());
+		if (!isJIP)
+			HAM_SideMissions.DamageTowerNear(GetOwner());
 	}
 }

@@ -37,6 +37,8 @@ class HAM_VehicleDepot
 	protected static ref array<IEntity> s_aWait;
 	protected static ref array<RplId> s_aKnown;
 	protected static ref array<IEntity> s_aQuery;
+	protected static ref map<string, SCR_ArsenalItem> s_mArsenalByName;
+	protected static bool s_bArsenalCached;
 
 	static void Start()
 	{
@@ -1077,17 +1079,64 @@ class HAM_VehicleDepot
 		return cost;
 	}
 
+	protected static void CacheArsenal()
+	{
+		if (s_bArsenalCached)
+			return;
+
+		SCR_EntityCatalogManagerComponent catalog = SCR_EntityCatalogManagerComponent.GetInstance();
+		if (!catalog)
+			return;
+
+		array<SCR_ArsenalItem> items = {};
+		catalog.GetAllArsenalItems(items, -1, -1, -1, -1);
+		if (items.IsEmpty())
+			return;
+
+		s_mArsenalByName = new map<string, SCR_ArsenalItem>();
+		foreach (SCR_ArsenalItem item : items)
+		{
+			if (!item)
+				continue;
+
+			string name = item.GetItemResourceName();
+			if (name.IsEmpty())
+				continue;
+
+			if (!s_mArsenalByName.Contains(name))
+				s_mArsenalByName.Set(name, item);
+
+			string path = PrefabPath(name);
+			if (!path.IsEmpty() && !s_mArsenalByName.Contains(path))
+				s_mArsenalByName.Set(path, item);
+		}
+
+		s_bArsenalCached = true;
+	}
+
 	protected static SCR_ArsenalItem ArsenalData(string prefab)
 	{
 		if (prefab.IsEmpty())
 			return null;
 
+		CacheArsenal();
+		if (s_mArsenalByName)
+		{
+			if (s_mArsenalByName.Contains(prefab))
+				return s_mArsenalByName.Get(prefab);
+
+			string path = PrefabPath(prefab);
+			if (!path.IsEmpty() && s_mArsenalByName.Contains(path))
+				return s_mArsenalByName.Get(path);
+
+			return null;
+		}
+
 		SCR_EntityCatalogManagerComponent catalog = SCR_EntityCatalogManagerComponent.GetInstance();
 		if (!catalog)
 			return null;
 
-		// Toutes factions + catalogue global.
-		string path = PrefabPath(prefab);
+		string wanted = PrefabPath(prefab);
 		array<SCR_ArsenalItem> items = {};
 		catalog.GetAllArsenalItems(items, -1, -1, -1, -1);
 		foreach (SCR_ArsenalItem item : items)
@@ -1099,7 +1148,7 @@ class HAM_VehicleDepot
 			if (name == prefab)
 				return item;
 
-			if (PrefabPath(name) == path)
+			if (PrefabPath(name) == wanted)
 				return item;
 		}
 

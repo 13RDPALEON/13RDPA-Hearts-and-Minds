@@ -1159,12 +1159,32 @@ class HAM_Util
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! RandomFloat plante si min == max. Bornes distinctes : même tirage qu'avant.
+	static float RandomFloatSpan(float min, float max)
+	{
+		if (min == max)
+			return min;
+
+		return Math.RandomFloat(min, max);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! RandomInt plante si min == max (la borne haute est exclue).
+	static int RandomIntSpan(int min, int max)
+	{
+		if (min == max)
+			return min;
+
+		return Math.RandomInt(min, max);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	static vector RandomAround(vector center, float minRadius, float maxRadius)
 	{
 		for (int tryIdx = 0; tryIdx < 8; tryIdx++)
 		{
 			float angle = Math.RandomFloat(0, Math.PI2);
-			float dist = Math.RandomFloat(minRadius, maxRadius);
+			float dist = RandomFloatSpan(minRadius, maxRadius);
 			vector pos = Ground(center + Vector(Math.Cos(angle) * dist, 0, Math.Sin(angle) * dist));
 			if (!IsWater(pos))
 				return pos;

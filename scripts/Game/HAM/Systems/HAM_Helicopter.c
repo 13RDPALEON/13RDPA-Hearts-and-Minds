@@ -38,8 +38,18 @@ class HAM_Helicopter
 			if (s_mSpawned.Contains(name))
 			{
 				Vehicle live = s_mSpawned.Get(name);
-				if (live && nearest <= leave)
+				bool gone = !live || HAM_Util.IsDead(live);
+				if (!gone && nearest <= leave)
 					continue;
+
+				// Détruit ou supprimé : pas d'autre hélico tant que la zone reste active.
+				if (gone)
+				{
+					if (nearest > leave)
+						s_mSpawned.Remove(name);
+
+					continue;
+				}
 
 				Retire(live);
 				s_mSpawned.Remove(name);
@@ -94,7 +104,8 @@ class HAM_Helicopter
 		if (high < low)
 			high = low;
 
-		autopilot.SetAlturaCrucero(Math.RandomFloat(low, high));
+		// Enforce rejette RandomFloat quand les deux bornes sont égales (altitude fixe).
+		autopilot.SetAlturaCrucero(HAM_Util.RandomFloatSpan(low, high));
 	}
 
 	//------------------------------------------------------------------------------------------------

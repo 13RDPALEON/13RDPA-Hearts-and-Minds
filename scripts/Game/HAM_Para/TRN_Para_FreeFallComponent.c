@@ -592,6 +592,15 @@ class HAM_Para_FreeFallComponent : ScriptComponent
 	//------------------------------------------------------------------------------------------------
 	override void OnPostInit(IEntity owner)
 	{
+		// Un composant réutilisé gardait la voile et l'état du personnage précédent.
+		// Le détachement visait alors un bloc posé sur une antenne du monde.
+		if (!m_aCanopyParts)
+			m_aCanopyParts = {};
+
+		HAM_Para_DropForeignCanopy();
+		m_bFreeFalling = false;
+		m_bCanopy = false;
+		m_RplComp = null;
 		super.OnPostInit(owner);
 		SetEventMask(owner, EntityEvent.FRAME | EntityEvent.POSTFRAME);
 		owner.SetFlags(EntityFlags.ACTIVE, true);
@@ -1391,6 +1400,13 @@ class HAM_Para_FreeFallComponent : ScriptComponent
 			m_bCanopyPartsSettled = false;
 			foreach (IEntity part : m_aCanopyParts)
 			{
+				if (!part)
+					continue;
+
+				IEntity already = part.GetParent();
+				if (already && already != owner)
+					continue;
+
 				owner.AddChild(part, -1);
 
 				// STAGGERED deploy start, keyed to the character's beats:
@@ -1471,8 +1487,7 @@ class HAM_Para_FreeFallComponent : ScriptComponent
 		if ((!m_bCanopy && grounded) || eff >= m_fLandDmgFatalMs)
 		{
 			Print(string.Format("[HAM_Para_FreeFall] fatal impact (%1 m/s effective)", eff), LogLevel.NORMAL);
-			if (m_Controller)
-				m_Controller.ForceDeath();
+			HAM_Para_KillByImpact(GetOwner());
 			return; // death brings its own ragdoll; skip tumble timers
 		}
 
@@ -1489,7 +1504,7 @@ class HAM_Para_FreeFallComponent : ScriptComponent
 					HitZone hz = dmgMan.GetDefaultHitZone();
 					if (hz)
 					{
-						hz.HandleDamage(dmg, EDamageType.COLLISION, null);
+						hz.HandleDamage(dmg, EDamageType.COLLISION, GetOwner());
 						Print(string.Format("[HAM_Para_FreeFall] hard landing: %1 collision damage (%2 m/s effective)", Math.Round(dmg), eff), LogLevel.NORMAL);
 					}
 				}
@@ -1515,17 +1530,75 @@ class HAM_Para_FreeFallComponent : ScriptComponent
 	//------------------------------------------------------------------------------------------------
 	protected void DestroyCanopy()
 	{
-		foreach (IEntity part : m_aCanopyParts)
+		HAM_Para_DropForeignCanopy();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Ne retire pas un enfant dont le parent n'est pas ce personnage.
+	//! Un bloc d'explosif posé sur une antenne du monde doit y rester.
+	protected bool HAM_Para_IsOwnedChild(IEntity part, IEntity owner)
+	{
+		if (!part)
+			return false;
+
+		IEntity parent = part.GetParent();
+		if (!parent)
+			return true;
+
+		if (!owner)
+			return false;
+
+		IEntity walk = parent;
+		while (walk)
 		{
-			if (part)
-				SCR_EntityHelper.DeleteEntityAndChildren(part);
+			if (walk == owner)
+				return true;
+
+			walk = walk.GetParent();
 		}
-		m_aCanopyParts.Clear();
-		if (m_CanopyEntity)
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void HAM_Para_DropForeignCanopy()
+	{
+		IEntity owner = GetOwner();
+		if (m_aCanopyParts)
 		{
+			for (int i = m_aCanopyParts.Count() - 1; i >= 0; i--)
+			{
+				IEntity part = m_aCanopyParts[i];
+				if (part && HAM_Para_IsOwnedChild(part, owner))
+					SCR_EntityHelper.DeleteEntityAndChildren(part);
+			}
+
+			m_aCanopyParts.Clear();
+		}
+
+		if (m_CanopyEntity && HAM_Para_IsOwnedChild(m_CanopyEntity, owner))
 			SCR_EntityHelper.DeleteEntityAndChildren(m_CanopyEntity);
-			m_CanopyEntity = null;
+
+		m_CanopyEntity = null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Chute : l'instigateur est le personnage, pas INSTIGATOR_OTHER.
+	protected void HAM_Para_KillByImpact(IEntity owner)
+	{
+		if (!owner || !m_Controller)
+			return;
+
+		SCR_CharacterDamageManagerComponent damageManager = SCR_CharacterDamageManagerComponent.Cast(owner.FindComponent(SCR_CharacterDamageManagerComponent));
+		if (damageManager)
+		{
+			HitZone zone = damageManager.GetDefaultHitZone();
+			if (zone)
+				zone.HandleDamage(1000, EDamageType.COLLISION, owner);
 		}
+
+		if (!m_Controller.IsDead())
+			m_Controller.ForceDeath();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -2584,8 +2657,7 @@ class HAM_Para_FreeFallComponent : ScriptComponent
 				&& m_Controller && !m_Controller.IsFalling())
 			{
 				Print(string.Format("[HAM_Para_FreeFall] no-canopy ground impact at %1 m/s - fatal", Math.Round(m_fMeasuredDown)), LogLevel.NORMAL);
-				if (m_Controller)
-					m_Controller.ForceDeath();
+				HAM_Para_KillByImpact(impactOwner);
 				HAM_Para_DoAction(HAM_Para_ACT_END);
 				HAM_Para_PublishState();
 				return;
