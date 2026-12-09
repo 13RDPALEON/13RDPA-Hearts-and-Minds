@@ -276,6 +276,37 @@ class HAM_MasterBases
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Composition de zone déjà connue. Une sauvegarde ne doit pas en poser une deuxième ailleurs.
+	static bool IsZoneComposition(string prefab)
+	{
+		if (prefab.IsEmpty())
+			return false;
+
+		if (prefab.Contains("Headquarters_S_Conflict"))
+			return true;
+
+		if (prefab.Contains("LivingArea_L_Conflict"))
+			return true;
+
+		if (prefab.Contains("FuelStorage_S_"))
+			return true;
+
+		if (prefab.Contains("VehicleService_US"))
+			return true;
+
+		if (prefab.Contains("RampVehicle_"))
+			return true;
+
+		if (prefab.Contains("Antenna_S_US") || prefab.Contains("Antenna_01"))
+			return true;
+
+		if (prefab.Contains("HAM_MasterBase") || prefab.Contains("HAM_ArsenalBoard"))
+			return true;
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! Même composition déjà dans le monde, même si le préfixe E_ diffère.
 	static bool SameCompositionNear(string prefab, vector pos, float radius)
 	{
@@ -370,7 +401,7 @@ class HAM_MasterBases
 			if (prop.GetPrefabData().GetPrefabName() != prefab)
 				continue;
 
-			if (vector.DistanceSqXZ(prop.GetOrigin(), pos) <= limitSq)
+			if (vector.DistanceSqXZ(HAM_Util.WorldOrigin(prop), pos) <= limitSq)
 				return true;
 		}
 
@@ -776,7 +807,7 @@ class HAM_MasterBases
 
 		s_sSameToken = CompositionToken(prefab);
 		s_aSamePrefab = {};
-		world.QueryEntitiesBySphere(pos, radius, SeeSamePrefab);
+		world.QueryEntitiesBySphere(pos, radius, SeeSamePrefab, null, EQueryEntitiesFlags.ALL);
 		if (!s_aSamePrefab || s_aSamePrefab.IsEmpty())
 			return null;
 
@@ -787,7 +818,7 @@ class HAM_MasterBases
 			if (!ent)
 				continue;
 
-			float distSq = vector.DistanceSqXZ(ent.GetOrigin(), pos);
+			float distSq = vector.DistanceSqXZ(HAM_Util.WorldOrigin(ent), pos);
 			if (!best || distSq < bestSq)
 			{
 				best = ent;
@@ -824,7 +855,7 @@ class HAM_MasterBases
 
 		vector zone = pos;
 		if (post)
-			zone = post.GetOrigin();
+			zone = HAM_Util.WorldOrigin(post);
 
 		IEntity baseEntity = HAM_Util.Spawn(BASE, zone, 0);
 		if (!baseEntity)
@@ -1201,7 +1232,7 @@ class HAM_MasterBases
 	{
 		IEntity kept = TakeExisting(prefab, zone, PREFAB_SEARCH);
 		IEntity twin = TakeExisting(other, zone, PREFAB_SEARCH);
-		if (kept && twin && vector.DistanceSqXZ(twin.GetOrigin(), zone) < vector.DistanceSqXZ(kept.GetOrigin(), zone))
+		if (kept && twin && vector.DistanceSqXZ(HAM_Util.WorldOrigin(twin), zone) < vector.DistanceSqXZ(HAM_Util.WorldOrigin(kept), zone))
 			kept = twin;
 		else if (!kept)
 		{
@@ -1390,7 +1421,7 @@ class HAM_MasterBases
 			return null;
 
 		s_aRadioHits = {};
-		world.QueryEntitiesBySphere(pos, 50, SeePlacedRadio);
+		world.QueryEntitiesBySphere(pos, 50, SeePlacedRadio, null, EQueryEntitiesFlags.ALL);
 
 		IEntity best;
 		float bestSq = 0;
@@ -1404,7 +1435,7 @@ class HAM_MasterBases
 			IEntity node = RadioNode(ent);
 			if (node)
 			{
-				float distSq = vector.DistanceSqXZ(node.GetOrigin(), pos);
+				float distSq = vector.DistanceSqXZ(HAM_Util.WorldOrigin(node), pos);
 				if (!best || distSq < bestSq)
 				{
 					best = node;
@@ -1417,7 +1448,7 @@ class HAM_MasterBases
 			if (!PrefabHasAntenna(ent))
 				continue;
 
-			float placedSq = vector.DistanceSqXZ(ent.GetOrigin(), pos);
+			float placedSq = vector.DistanceSqXZ(HAM_Util.WorldOrigin(ent), pos);
 			if (!antenna || placedSq < antennaSq)
 			{
 				antenna = ent;
@@ -1425,10 +1456,10 @@ class HAM_MasterBases
 			}
 		}
 
-		if (best && vector.DistanceXZ(best.GetOrigin(), pos) <= 80)
+		if (best && vector.DistanceXZ(HAM_Util.WorldOrigin(best), pos) <= 80)
 			return best;
 
-		if (antenna && vector.DistanceXZ(antenna.GetOrigin(), pos) <= 80)
+		if (antenna && vector.DistanceXZ(HAM_Util.WorldOrigin(antenna), pos) <= 80)
 			return antenna;
 
 		return null;
@@ -1768,7 +1799,7 @@ class HAM_MasterBases
 			if (placed)
 				placed.SetInteractionLockServer(false);
 
-			SCR_CampaignMilitaryBaseComponent placedBase = HAM_Mission.FindBaseNear(ent.GetOrigin(), 2500);
+			SCR_CampaignMilitaryBaseComponent placedBase = HAM_Mission.FindBaseNear(HAM_Util.WorldOrigin(ent), 2500);
 			if (placedBase)
 			{
 				IEntity provider = ProviderNear(placedBase.GetOwner().GetOrigin());
@@ -1790,7 +1821,7 @@ class HAM_MasterBases
 		if (composition)
 			composition.SetInteractionLockServer(false);
 
-		SCR_CampaignMilitaryBaseComponent base = HAM_Mission.FindBaseNear(ent.GetOrigin(), 2500);
+		SCR_CampaignMilitaryBaseComponent base = HAM_Mission.FindBaseNear(HAM_Util.WorldOrigin(ent), 2500);
 		if (base)
 		{
 			IEntity provider = ProviderNear(base.GetOwner().GetOrigin());
@@ -2352,14 +2383,34 @@ modded class SCR_CampaignMilitaryBaseComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Le préfab maître a « peut être QG » décoché. Sans ça, SetAsHQ sort tout de suite
+	//! et l'ancien QG n'est plus un QG non plus. On ne vide pas le stock.
+	void HAM_AllowHeadquarters()
+	{
+		m_bCanBeHQ = true;
+		m_bDisableWhenUnusedAsHQ = false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Élargit le rayon qui compte les caisses déjà posées. Ne retire aucune fourniture.
+	void HAM_ExtendSupplyRadius(float radius)
+	{
+		if (!GetOwner() || radius < 1)
+			return;
+
+		SCR_CampaignSuppliesComponent supplies = SCR_CampaignSuppliesComponent.Cast(GetOwner().FindComponent(SCR_CampaignSuppliesComponent));
+		if (!supplies)
+			return;
+
+		supplies.HAM_ExtendRadius(radius);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	override protected void HandleSpawnPointFaction()
 	{
 		super.HandleSpawnPointFaction();
 
-		if (!HAM_Mission.IsActive() || !m_SpawnPoint || m_bIsHQ)
-			return;
-
-		if (!s_aHAM_RetainSpawn || s_aHAM_RetainSpawn.Find(this) < 0)
+		if (!HAM_Mission.IsActive() || !m_SpawnPoint)
 			return;
 
 		SCR_CampaignFaction holder = GetCampaignFaction();
@@ -2367,6 +2418,16 @@ modded class SCR_CampaignMilitaryBaseComponent
 			return;
 
 		if (m_eCaptureState != SCR_EBaseCaptureState.NONE)
+			return;
+
+		bool keep = m_bIsHQ;
+		if (!keep && s_aHAM_RetainSpawn && s_aHAM_RetainSpawn.Find(this) >= 0)
+			keep = true;
+
+		if (!keep && HAM_HqDesignation.HoldsSpawn(this))
+			keep = true;
+
+		if (!keep)
 			return;
 
 		if (!GetOwner())
@@ -2381,6 +2442,21 @@ modded class SCR_CampaignMilitaryBaseComponent
 
 		if (!m_SpawnPoint.IsSpawnPointEnabled())
 			m_SpawnPoint.SetSpawnPointEnabled_S(true);
+	}
+}
+
+//------------------------------------------------------------------------------------------------
+modded class SCR_CampaignSuppliesComponent
+{
+	//! Le dépôt vanilla près de la mer est souvent hors des 60 m du préfab.
+	//! On agrandit seulement : le stock déjà en place n'est pas vidé.
+	void HAM_ExtendRadius(float radius)
+	{
+		if (radius <= m_fOperationalRadius)
+			return;
+
+		m_fOperationalRadius = radius;
+		Replication.BumpMe();
 	}
 }
 
@@ -2411,6 +2487,10 @@ modded class SCR_CampaignSeizingComponent
 			return null;
 
 		if (faction.GetFactionKey() == HAM_Units.CIVILIAN_FACTION)
+			return null;
+
+		// Corps ou entité sans contrôleur : ça ne doit plus bloquer la saisie après un restart.
+		if (HAM_Garrison.IsGhostOccupant(ent))
 			return null;
 
 		return faction;

@@ -97,6 +97,7 @@ class HAM_Garrison
 	protected static ref array<ref HAM_SpawnStep> s_aSpawnSteps;
 	protected static bool s_bSpawnDrain;
 	protected static ref map<IEntity, bool> s_mScriptVehicles;
+	protected static float s_fNextGhost;
 
 	//------------------------------------------------------------------------------------------------
 	static void ResetSession()
@@ -156,6 +157,183 @@ class HAM_Garrison
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Corps mort, ou personnage sans contrôleur : le compteur de saisie ne doit pas le voir.
+	static bool IsGhostOccupant(IEntity ent)
+	{
+		if (!ent)
+			return true;
+
+		if (HAM_Util.PlayerIdOf(ent) > 0)
+			return false;
+
+		CharacterControllerComponent controller = CharacterControllerComponent.Cast(ent.FindComponent(CharacterControllerComponent));
+		if (!controller)
+			return true;
+
+		if (controller.IsDead())
+			return true;
+
+		DamageManagerComponent damage = DamageManagerComponent.Cast(ent.FindComponent(DamageManagerComponent));
+		return damage && damage.GetState() == EDamageState.DESTROYED;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Ennemi encore là au redémarrage, hors des groupes que la mission vient de poser.
+	static bool EnemyGroup(SCR_AIGroup group)
+	{
+		if (!group)
+			return false;
+
+		Faction faction = group.GetFaction();
+		if (faction && HAM_Units.IsEnemyFaction(faction.GetFactionKey()))
+			return true;
+
+		array<AIAgent> members = {};
+		group.GetAgents(members);
+		foreach (AIAgent member : members)
+		{
+			if (!member)
+				continue;
+
+			IEntity body = member.GetControlledEntity();
+			if (body && HAM_Util.FactionKey(body) == HAM_Units.ENEMY_FACTION && HAM_Util.PlayerIdOf(body) <= 0)
+				return true;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Efface les groupes US que H&M ne suit pas. Les garnisons déjà inscrites restent.
+	static int PurgeUntrackedEnemies()
+	{
+		if (!Replication.IsServer())
+			return 0;
+
+		AIWorld aiWorld = GetGame().GetAIWorld();
+		if (!aiWorld)
+			return 0;
+
+		array<AIAgent> agents = {};
+		aiWorld.GetAIAgents(agents);
+		array<SCR_AIGroup> drop = {};
+		foreach (AIAgent agent : agents)
+		{
+			SCR_AIGroup group = SCR_AIGroup.Cast(agent);
+			if (!group || TrackedGroup(group) || PlayerGroup(group) || !EnemyGroup(group))
+				continue;
+
+			drop.Insert(group);
+		}
+
+		int removed = 0;
+		foreach (SCR_AIGroup group : drop)
+		{
+			if (!group)
+				continue;
+
+			array<AIAgent> members = {};
+			group.GetAgents(members);
+			removed += members.Count();
+			HAM_Util.DeleteGroup(group);
+		}
+
+		if (removed > 0)
+			Print(string.Format("[13RDPA H&M] Ennemis hors mission retirés : %1", removed), LogLevel.NORMAL);
+
+		return removed;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	static void PurgeUntrackedEnemiesLater()
+	{
+		PurgeUntrackedEnemies();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Groupe sans homme vivant, et qu'aucune liste H&M ne suit : il ne bloque plus la capture.
+	static void PurgeEmptyGroups()
+	{
+		AIWorld aiWorld = GetGame().GetAIWorld();
+		if (!aiWorld)
+			return;
+
+		array<AIAgent> agents = {};
+		aiWorld.GetAIAgents(agents);
+		array<SCR_AIGroup> drop = {};
+		foreach (AIAgent agent : agents)
+		{
+			SCR_AIGroup group = SCR_AIGroup.Cast(agent);
+			if (!group || TrackedGroup(group) || PlayerGroup(group))
+				continue;
+
+			array<AIAgent> members = {};
+			group.GetAgents(members);
+			if (!members.IsEmpty() && HAM_Util.AliveCount(group) > 0)
+				continue;
+
+			drop.Insert(group);
+		}
+
+		foreach (SCR_AIGroup group : drop)
+		{
+			if (!group)
+				continue;
+
+			array<AIAgent> members = {};
+			group.GetAgents(members);
+			if (members.IsEmpty())
+				HAM_Util.Delete(group);
+			else
+				HAM_Util.DeleteGroup(group);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool PlayerGroup(SCR_AIGroup group)
+	{
+		if (!group)
+			return false;
+
+		Faction faction = group.GetFaction();
+		if (!faction)
+			return false;
+
+		return HAM_Units.IsPlayerFaction(faction.GetFactionKey());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool TrackedGroup(SCR_AIGroup group)
+	{
+		if (!group)
+			return false;
+
+		Ensure();
+		if (s_aEnemyGroups && s_aEnemyGroups.Find(group) >= 0)
+			return true;
+
+		if (s_aPendingCrews)
+		{
+			foreach (HAM_PendingCrew pending : s_aPendingCrews)
+			{
+				if (pending && (pending.m_Crew == group || pending.m_CrewExtra == group))
+					return true;
+			}
+		}
+
+		if (s_aLiveCrews)
+		{
+			foreach (HAM_LiveCrew live : s_aLiveCrews)
+			{
+				if (live && live.m_Group == group)
+					return true;
+			}
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! Un ennemi vivant de nos groupes (garnisons, patrouilles, contre-attaques, missions) dans le rayon.
 	static bool EnemyAliveNear(vector pos, float radius)
 	{
@@ -183,6 +361,12 @@ class HAM_Garrison
 		{
 			if (!s_aEnemyGroups[i])
 				s_aEnemyGroups.Remove(i);
+		}
+
+		if (HAM_Util.Now() >= s_fNextGhost)
+		{
+			s_fNextGhost = HAM_Util.Now() + 20;
+			PurgeEmptyGroups();
 		}
 
 		s_iActivePatrols = 0;
@@ -474,6 +658,9 @@ class HAM_Garrison
 		if (step.m_iKind == 4 && step.m_Point)
 		{
 			HAM_Settings settings = HAM_Settings.Get();
+			if (ZoneVehicleWrecked(step.m_Point))
+				return;
+
 			if (ActiveVehicles(step.m_Point) >= settings.VehiclesOf(step.m_Point.m_Def))
 				return;
 
@@ -603,13 +790,10 @@ class HAM_Garrison
 						continue;
 
 					array<vector> route = {};
-					for (int r = 0; r < 4; r++)
-					{
-						vector roadPoint;
-						if (HAM_Util.RoadPoint(HAM_Util.RandomAround(line.Pos(), 0, line.m_Def.m_fRadius), 200, roadPoint) && HAM_Util.VehicleSpot(roadPoint))
-							route.Insert(roadPoint);
-					}
+					if (!HAM_Util.RoadPolyline(roadStart, route))
+						continue;
 
+					roadStart = route[0];
 					Vehicle patrolVehicle = SpawnCrewedVehicle(vehiclePrefab, roadStart, Math.RandomFloat(0, 360), false, route, HAM_Units.WP_PATROL, 30, line.m_aGroups, true, ResourceName.Empty);
 					if (!patrolVehicle)
 						continue;
@@ -1375,19 +1559,10 @@ class HAM_Garrison
 			return;
 
 		array<vector> route = {};
-		for (int stop = 0; stop < places.Count(); stop++)
-		{
-			vector roadStop;
-			vector sample = HAM_Util.RandomAround(places.GetRandomElement(), 30, 450);
-			if (!HAM_Util.RoadPoint(sample, 280, roadStop) || !HAM_Util.VehicleSpot(roadStop))
-				continue;
+		if (!HAM_Util.RoadPolyline(road, route))
+			return;
 
-			if (vector.DistanceXZ(roadStop, road) < 80)
-				continue;
-
-			route.Insert(roadStop);
-		}
-
+		road = route[0];
 		Vehicle vehicle = SpawnCrewedVehicle(prefab, road, Math.RandomFloat(0, 360), false, route, HAM_Units.WP_PATROL, 45, null, true, ResourceName.Empty);
 		if (!vehicle)
 			return;
@@ -1534,13 +1709,10 @@ class HAM_Garrison
 			return false;
 
 		array<vector> route = {};
-		for (int r = 0; r < 4; r++)
-		{
-			vector roadPoint;
-			if (HAM_Util.RoadPoint(HAM_Util.RandomAround(point.Pos(), 0, reach + 200), 250, roadPoint) && HAM_Util.VehicleSpot(roadPoint))
-				route.Insert(roadPoint);
-		}
+		if (!HAM_Util.RoadPolyline(roadStart, route))
+			return false;
 
+		roadStart = route[0];
 		Vehicle vehicle = SpawnCrewedVehicle(prefab, roadStart, Math.RandomFloat(0, 360), false, route, HAM_Units.WP_PATROL, 30, point.m_aVehicleCrews, true, ResourceName.Empty);
 		if (!vehicle)
 			return false;
@@ -1548,6 +1720,22 @@ class HAM_Garrison
 		point.m_aVehicles.Insert(vehicle);
 		HAM_Util.Info(string.Format("Véhicule en patrouille : %1, %2 (%3 sur la carte)", point.m_Def.m_sName, HAM_Util.PrefabFileName(prefab), s_iVehiclePatrols + 1));
 		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Un véhicule détruit de cette zone ne relance pas une autre patrouille tant qu'il est encore listé.
+	protected static bool ZoneVehicleWrecked(HAM_Point point)
+	{
+		if (!point || !point.m_bZoneSpawned || !point.m_aVehicles)
+			return false;
+
+		foreach (IEntity vehicle : point.m_aVehicles)
+		{
+			if (vehicle && HAM_Util.IsDead(vehicle))
+				return true;
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -2359,12 +2547,9 @@ class HAM_Garrison
 			if (HAM_Util.RoadPoint(pos, 150, road) && HAM_Util.VehicleSpot(road))
 			{
 				array<vector> route = {};
-				vector nextRoad;
-				if (HAM_Util.RoadPoint(HAM_Util.RandomAround(pos, 80, 200), 200, nextRoad) && HAM_Util.VehicleSpot(nextRoad))
-					route.Insert(nextRoad);
-				else
-					route.Insert(road);
-
+				if (HAM_Util.RoadPolyline(road, route))
+				{
+				road = route[0];
 				array<SCR_AIGroup> crews = {};
 				Vehicle patrolVehicle = SpawnCrewedVehicle(HAM_Units.VEHICLE_M1025, road, Math.RandomFloat(0, 360), false, route, HAM_Units.WP_PATROL, 30, crews, true, ResourceName.Empty);
 				if (patrolVehicle)
@@ -2376,6 +2561,7 @@ class HAM_Garrison
 					}
 
 					return groups.Count() > 0;
+				}
 				}
 			}
 		}
@@ -2411,6 +2597,7 @@ class HAM_Garrison
 	static Vehicle SpawnCrewedVehicle(ResourceName prefab, vector pos, float yaw, bool withCargo, array<vector> route, ResourceName waypointPrefab, float radius, array<SCR_AIGroup> into, bool enemy, ResourceName crewPrefab)
 	{
 		Ensure();
+		pos = HAM_Util.Apart(pos);
 		Vehicle vehicle = Vehicle.Cast(HAM_Util.Spawn(prefab, HAM_Util.Ground(pos) + Vector(0, 0.5, 0), yaw));
 		if (!vehicle)
 			return null;
@@ -2810,6 +2997,22 @@ class HAM_Garrison
 			live.m_aRoute.Insert(routePoint);
 
 		s_aLiveCrews.Insert(live);
+		if (!live.m_bAir && live.m_aRoute && !live.m_aRoute.IsEmpty())
+			PreferRoads(live.m_Vehicle);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Le coût « routes seulement » déjà défini pour les véhicules. Les tronçons restent sur la chaussée.
+	protected static void PreferRoads(Vehicle vehicle)
+	{
+		if (!vehicle)
+			return;
+
+		AIPathfindingComponent path = AIPathfindingComponent.Cast(vehicle.FindComponent(AIPathfindingComponent));
+		if (!path)
+			return;
+
+		path.SetAreaCosts(HAM_AISettingsComponent.HAM_VehicleNavConfigFor(HAM_EAIVehicleNavPreset.ROADS_ONLY));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -3359,6 +3562,7 @@ class HAM_Garrison
 	static Vehicle SpawnAirPatrol(vector pos, notnull array<vector> route, float radius)
 	{
 		Ensure();
+		pos = HAM_Util.Apart(pos);
 		Vehicle vehicle = Vehicle.Cast(HAM_Util.Spawn(HAM_Units.EnemyHelicopter(), pos + Vector(0, 0.5, 0), Math.RandomFloat(0, 360)));
 		if (!vehicle)
 			return null;

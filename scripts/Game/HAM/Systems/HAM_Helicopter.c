@@ -112,7 +112,7 @@ class HAM_Helicopter
 	protected static Vehicle Launch(HAM_Point point, HAM_Settings settings)
 	{
 		vector pad;
-		if (!HAM_Util.FindHeliPad(point.Pos(), pad))
+		if (!HAM_Util.FindHeliPad(point.Pos(), pad) || HAM_Util.WaterWithin(pad, 80))
 			return null;
 
 		vector origin = point.Pos();

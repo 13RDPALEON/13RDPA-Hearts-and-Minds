@@ -312,8 +312,9 @@ class HAM_SideMissions
 
 	//------------------------------------------------------------------------------------------------
 	//! Un civil demande qu'on libère un proche : civil immobilisé dans l'esclave le plus proche du joueur.
-	static bool OpenFamilyRescue(vector from)
+	static bool OpenFamilyRescue(vector from, out string why)
 	{
+		why = string.Empty;
 		Ensure();
 		foreach (HAM_SideMission existing : s_aMissions)
 		{
@@ -323,7 +324,10 @@ class HAM_SideMissions
 
 		HAM_Point slave = NearestSlave(from);
 		if (!slave)
+		{
+			why = "« Il n'y a personne à sauver par ici : aucun esclave où retenir quelqu'un. »";
 			return false;
+		}
 
 		float reach = slave.Radius();
 		if (reach < 30)
@@ -332,7 +336,10 @@ class HAM_SideMissions
 		vector spot = HAM_Util.DryAround(slave.Pos(), 12, reach * 0.6);
 		IEntity body = HAM_Util.Spawn(HAM_Units.MISSION_HOSTAGE, spot, Math.RandomFloat(0, 360));
 		if (!body)
+		{
+			why = string.Format("« Je ne peux pas vous montrer %1 : l'otage n'a pas pu être mis en place. »", slave.m_Def.m_sName);
 			return false;
+		}
 
 		CharacterControllerComponent controller = CharacterControllerComponent.Cast(body.FindComponent(CharacterControllerComponent));
 		if (controller)
@@ -837,13 +844,13 @@ class HAM_SideMissions
 			return false;
 
 		mission.m_Target = zone;
-		mission.m_vObjective = zone.GetOrigin();
+		mission.m_vObjective = HAM_Util.WorldOrigin(zone);
 		PlaceIedsOnTanks(zone, mission);
 		int missing = 4 - mission.m_aProps.Count();
 		for (int i = 0; i < missing; i++)
 		{
 			float angle = Math.PI2 * i / 4;
-			vector at = zone.GetOrigin() + Vector(Math.Cos(angle) * 2.4, 0, Math.Sin(angle) * 2.4);
+			vector at = HAM_Util.WorldOrigin(zone) + Vector(Math.Cos(angle) * 2.4, 0, Math.Sin(angle) * 2.4);
 			IEntity mine = HAM_Devices.SpawnBareIed(at);
 			if (mine)
 				mission.m_aProps.Insert(mine);
@@ -860,12 +867,15 @@ class HAM_SideMissions
 
 		string prefabName = string.Empty;
 		if (node.GetPrefabData())
-			prefabName = node.GetPrefabData().GetPrefabName();
+		{
+			string raw = node.GetPrefabData().GetPrefabName();
+			prefabName = raw.Substring(0, raw.Length());
+		}
 
 		prefabName.ToLower();
 		if (prefabName.Contains("gastank"))
 		{
-			IEntity mine = HAM_Devices.SpawnBareIed(node.GetOrigin());
+			IEntity mine = HAM_Devices.SpawnBareIed(HAM_Util.WorldOrigin(node));
 			if (mine)
 				mission.m_aProps.Insert(mine);
 		}

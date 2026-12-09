@@ -22,6 +22,7 @@ class HAM_InterSpot
 	string m_sPair;
 	vector m_vPos;
 	bool m_bLive;
+	bool m_bUsed;
 	ref array<SCR_AIGroup> m_aGroups = {};
 	ref array<IEntity> m_aEntities = {};
 	ref array<IEntity> m_aProps = {};
@@ -109,6 +110,7 @@ class HAM_Interzone
 
 		spot.m_vPos = pos;
 		spot.m_bLive = true;
+		spot.m_bUsed = true;
 		HAM_Util.Info(string.Format("Interzone : %1, paire %2", KindName(kind), pair));
 	}
 
@@ -192,7 +194,23 @@ class HAM_Interzone
 			if (!spot)
 				continue;
 
-			spot.m_bLive = SpotAlive(spot);
+			bool alive = SpotAlive(spot);
+			// Patrouille détruite : on garde la place tant qu'un joueur est dans le rayon.
+			// Sans ça, chaque épave relançait un véhicule.
+			if (spot.m_iKind == KIND_PATROL && spot.m_bUsed && !alive)
+			{
+				if (NearAnyPlayer(spot.m_vPos, PATROL_AROUND) || NearAnyPlayer(PatrolPos(spot), PATROL_AROUND))
+				{
+					spot.m_bLive = true;
+					continue;
+				}
+
+				ReleasePatrol(spot);
+				spot.m_bUsed = false;
+				continue;
+			}
+
+			spot.m_bLive = alive;
 		}
 	}
 
@@ -281,7 +299,7 @@ class HAM_Interzone
 			if (!spot || !spot.m_bLive || spot.m_iKind != KIND_PATROL)
 				continue;
 
-			if (NearAnyPlayer(PatrolPos(spot), PATROL_AROUND))
+			if (NearAnyPlayer(PatrolPos(spot), PATROL_AROUND) || NearAnyPlayer(spot.m_vPos, PATROL_AROUND))
 				continue;
 
 			ReleasePatrol(spot);

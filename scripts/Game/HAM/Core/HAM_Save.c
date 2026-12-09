@@ -29,6 +29,7 @@ class HAM_Save
 	static const int VERSION = 2;
 	protected static string s_sSavedLine;
 	protected static bool s_bWatchMoves;
+	protected static bool s_bPlayerBuilds;
 	protected static string s_FindBuiltPrefab;
 	protected static IEntity s_FoundBuilt;
 	protected static bool s_bSystemPlace;
@@ -1251,7 +1252,10 @@ class HAM_Save
 	static void SpawnBuilt()
 	{
 		if (!s_aBuilt)
+		{
+			s_bPlayerBuilds = true;
 			return;
+		}
 
 		s_bRestoringBuilt = true;
 		for (int builtIndex = s_aBuilt.Count() - 1; builtIndex >= 0; builtIndex--)
@@ -1280,18 +1284,20 @@ class HAM_Save
 			if (built.m_Entity && !HAM_Util.IsDead(built.m_Entity))
 				continue;
 
-			IEntity already = BuiltEntityNear(built.m_sPrefab, built.m_vPos, 4);
+			// On adopte le prefab déjà en jeu. On n'écrit jamais la position sauvée dans son transform.
+			IEntity already = BuiltEntityNear(built.m_sPrefab, built.m_vPos, 120);
 			if (!already)
 				already = LoneBuiltEntity(built.m_sPrefab);
 
 			if (already)
 			{
 				ApplyBuiltTransform(built, already);
-				if (HAM_MasterBases.WasScriptSpawned(already))
-					HAM_Util.Forget(already);
-
 				continue;
 			}
+
+			// Composition de zone : le calque ou Place() s'en charge. Pas une copie décalée.
+			if (HAM_MasterBases.IsZoneComposition(built.m_sPrefab))
+				continue;
 
 			IEntity spawned = HAM_Util.Spawn(built.m_sPrefab, built.m_vPos, built.m_fYaw);
 			HAM_MasterBases.NoteScriptSpawn(spawned);
@@ -1318,6 +1324,7 @@ class HAM_Save
 			HAM_MasterBases.OpenBuilt(spawned, factionKey);
 		}
 
+		s_bPlayerBuilds = true;
 		HAM_Util.Info(string.Format("Constructions reposées : %1", placed));
 		GetGame().GetCallqueue().CallLater(EndRestoringBuilt, 8000, false);
 	}
@@ -1350,9 +1357,14 @@ class HAM_Save
 		if (near)
 		{
 			ApplyBuiltTransform(near, ent);
-			HAM_Util.Forget(ent);
+			if (HAM_MasterBases.WasScriptSpawned(ent))
+				HAM_Util.Forget(ent);
+
 			return;
 		}
+
+		if (!HAM_MasterBases.WasScriptSpawned(ent))
+			return;
 
 		HAM_BuiltRecord built = new HAM_BuiltRecord();
 		built.m_sPrefab = prefab;
@@ -1382,6 +1394,10 @@ class HAM_Save
 		if (HAM_MasterBases.IsSystemProp(ent))
 			return;
 
+		// Prefab du monde : on le laisse à la pose du calque. On ne le retire pas de la persistance.
+		if (!s_bPlayerBuilds && !HAM_MasterBases.WasScriptSpawned(ent))
+			return;
+
 		IEntity parent = ent.GetParent();
 		if (parent)
 		{
@@ -1399,7 +1415,9 @@ class HAM_Save
 		// Le tableau est reposé par la mission. Le laisser dans le JSON le dédouble.
 		if (prefab.Contains("HAM_ArsenalBoard"))
 		{
-			HAM_Util.Forget(ent);
+			if (HAM_MasterBases.WasScriptSpawned(ent))
+				HAM_Util.Forget(ent);
+
 			return;
 		}
 
@@ -1407,7 +1425,9 @@ class HAM_Save
 		if (linked)
 		{
 			ApplyBuiltTransform(linked, ent);
-			HAM_Util.Forget(ent);
+			if (HAM_MasterBases.WasScriptSpawned(ent))
+				HAM_Util.Forget(ent);
+
 			return;
 		}
 
@@ -1418,7 +1438,9 @@ class HAM_Save
 		if (near)
 		{
 			ApplyBuiltTransform(near, ent);
-			HAM_Util.Forget(ent);
+			if (HAM_MasterBases.WasScriptSpawned(ent))
+				HAM_Util.Forget(ent);
+
 			return;
 		}
 
@@ -1429,7 +1451,9 @@ class HAM_Save
 		built.m_sPrefab = prefab;
 		ApplyBuiltTransform(built, ent);
 		s_aBuilt.Insert(built);
-		HAM_Util.Forget(ent);
+		if (HAM_MasterBases.WasScriptSpawned(ent))
+			HAM_Util.Forget(ent);
+
 		HAM_Mission.MarkDirty();
 	}
 
@@ -1603,9 +1627,15 @@ class HAM_Save
 
 		s_FindBuiltPrefab = prefab;
 		s_FoundBuilt = null;
-		world.QueryEntitiesBySphere(pos, radius, SeeBuiltEntity);
+		s_fFoundBuiltSq = 0;
+		s_vFoundSeek = pos;
+		world.QueryEntitiesBySphere(pos, radius, SeeBuiltEntity, null, EQueryEntitiesFlags.ALL);
 		return s_FoundBuilt;
 	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static float s_fFoundBuiltSq;
+	protected static vector s_vFoundSeek;
 
 	//------------------------------------------------------------------------------------------------
 	protected static bool SeeBuiltEntity(IEntity ent)
@@ -1616,8 +1646,13 @@ class HAM_Save
 		if (BuiltRecordOf(ent))
 			return true;
 
+		float distSq = vector.DistanceSqXZ(HAM_Util.WorldOrigin(ent), s_vFoundSeek);
+		if (s_FoundBuilt && distSq >= s_fFoundBuiltSq)
+			return true;
+
 		s_FoundBuilt = ent;
-		return false;
+		s_fFoundBuiltSq = distSq;
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------

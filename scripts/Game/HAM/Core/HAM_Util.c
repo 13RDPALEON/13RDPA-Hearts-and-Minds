@@ -281,7 +281,7 @@ class HAM_Util
 			return 0;
 
 		float reach = standOff + 3;
-		world.QueryEntitiesBySphere(origin, reach, SeeRingBody);
+		world.QueryEntitiesBySphere(origin, reach, SeeRingBody, null, EQueryEntitiesFlags.ALL);
 		int slot = 0;
 		int moved = 0;
 		foreach (IEntity body : s_aRingBodies)
@@ -541,6 +541,17 @@ class HAM_Util
 	//------------------------------------------------------------------------------------------------
 	protected static bool HeliPadFits(vector pos, bool strict)
 	{
+		// 80 m d'eau, y compris entre les 8 rayons : pas de repli sur un centre mouillé.
+		if (IsWater(pos))
+			return false;
+
+		for (int step = 0; step < 16; step++)
+		{
+			vector dir = Vector(step * 22.5, 0, 0).AnglesToVector();
+			if (IsWater(pos + dir * 80))
+				return false;
+		}
+
 		if (strict)
 			return AirSpot(pos);
 
@@ -988,7 +999,7 @@ class HAM_Util
 		vector center = Ground(origin);
 		for (int step = 0; step < 8; step++)
 		{
-			float dist = (index * 18.0) + (step * 18.0);
+			float dist = (index * 8.0) + (step * 8.0);
 			vector candidate = Ground(park + dir * dist);
 			if (!ConvoyGround(candidate, center))
 				continue;
@@ -997,7 +1008,9 @@ class HAM_Util
 			return candidate;
 		}
 
-		return park;
+		vector fallback = Ground(park + dir * (index * 8.0));
+		fallback[1] = fallback[1] + 0.2;
+		return fallback;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1137,10 +1150,138 @@ class HAM_Util
 		}
 
 		vector fallback = DryAround(center, outer, outer + 40, 10);
-		if (!IsNearWater(fallback) && OutOfBuildings(fallback))
+		if (!IsNearWater(fallback) && OutOfBuildings(fallback) && vector.DistanceXZ(fallback, center) >= 8)
 			return fallback;
 
-		return center;
+		// Pas le centre de zone : tout le monde s'y empilait quand la recherche échouait.
+		return center + Vector(inner, 0, 0);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Trottoir ou route proche, hors de l'eau et hors d'un mur. Faux : on ne pose personne.
+	static bool FindCivilianSpot(vector center, float minDist, float maxDist, out vector spot)
+	{
+		spot = center;
+		float inner = minDist;
+		if (inner < 8)
+			inner = 8;
+
+		float outer = maxDist;
+		if (outer < inner + 4)
+			outer = inner + 4;
+
+		for (int i = 0; i < 24; i++)
+		{
+			vector sample = RandomAround(center, inner, outer);
+			vector road;
+			if (RoadPoint(sample, 40, road) && CivilianStand(road, center))
+			{
+				spot = road;
+				return true;
+			}
+
+			if (CivilianStand(sample, center) && FootSpot(sample))
+			{
+				spot = sample;
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool CivilianStand(vector pos, vector center)
+	{
+		if (vector.DistanceXZ(pos, center) < 8)
+			return false;
+
+		if (IsWater(pos) || IsNearWater(pos))
+			return false;
+
+		if (!OutOfBuildings(pos))
+			return false;
+
+		return SpawnClearOfPlayers(pos);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Pas de civil dans les 100 m d'un joueur à pied, 120 m d'un véhicule,
+	//! et plus loin devant si ça va vite. Faux : on ne pose personne ce coup-ci.
+	static bool SpawnClearOfPlayers(vector pos)
+	{
+		PlayerManager players = GetGame().GetPlayerManager();
+		if (!players)
+			return true;
+
+		array<int> ids = {};
+		players.GetPlayers(ids);
+		foreach (int playerId : ids)
+		{
+			if (playerId <= 0)
+				continue;
+
+			IEntity body = players.GetPlayerControlledEntity(playerId);
+			if (!body)
+				continue;
+
+			IEntity subject = body;
+			vector velocity = vector.Zero;
+			bool riding = false;
+			CompartmentAccessComponent access = CompartmentAccessComponent.Cast(body.FindComponent(CompartmentAccessComponent));
+			if (access)
+			{
+				BaseCompartmentSlot slot = access.GetCompartment();
+				if (slot && slot.GetOwner())
+				{
+					IEntity vehicle = Vehicle.Cast(slot.GetOwner());
+					if (!vehicle)
+						vehicle = Vehicle.Cast(slot.GetOwner().GetRootParent());
+
+					if (vehicle)
+					{
+						subject = vehicle;
+						riding = true;
+						Physics physics = vehicle.GetPhysics();
+						if (physics)
+							velocity = physics.GetVelocity();
+					}
+				}
+			}
+
+			if (!riding)
+			{
+				Physics physics = body.GetPhysics();
+				if (physics)
+					velocity = physics.GetVelocity();
+			}
+
+			vector origin = WorldOrigin(subject);
+			float need = 100;
+			if (riding)
+				need = 120;
+
+			float speed = vector.Distance(velocity, vector.Zero);
+			vector flat = velocity;
+			flat[1] = 0;
+			vector toward = pos - origin;
+			toward[1] = 0;
+			if (speed > 3 && vector.Dot(flat, toward) > 0)
+			{
+				float bonus = speed * 3;
+				if (bonus > 300)
+					bonus = 300;
+
+				float ahead = 120 + bonus;
+				if (ahead > need)
+					need = ahead;
+			}
+
+			if (vector.DistanceXZ(pos, origin) < need)
+				return false;
+		}
+
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1194,6 +1335,28 @@ class HAM_Util
 	}
 
 	//------------------------------------------------------------------------------------------------
+	protected static int s_iSpawning;
+
+	//! Vrai pendant Spawn : le préfab du calque, lui, ne passe pas par ici.
+	static bool IsSpawning()
+	{
+		return s_iSpawning > 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Position monde. GetOrigin est local dès que l'entité a un parent : s'en servir
+	//! comme coordonnée de carte décale la copie de plusieurs kilomètres.
+	static vector WorldOrigin(IEntity ent)
+	{
+		if (!ent)
+			return vector.Zero;
+
+		vector transform[4];
+		ent.GetWorldTransform(transform);
+		return transform[3];
+	}
+
+	//------------------------------------------------------------------------------------------------
 	static IEntity Spawn(ResourceName prefab, vector pos, float yaw = 0)
 	{
 		if (prefab.IsEmpty())
@@ -1211,7 +1374,9 @@ class HAM_Util
 		Math3D.AnglesToMatrix(Vector(yaw, 0, 0), params.Transform);
 		params.Transform[3] = pos;
 
+		s_iSpawning++;
 		IEntity spawned = GetGame().SpawnEntityPrefab(resource, GetGame().GetWorld(), params);
+		s_iSpawning--;
 		Forget(spawned);
 		return spawned;
 	}
@@ -1431,6 +1596,85 @@ class HAM_Util
 		return waypoint;
 	}
 
+	protected static const float SPAWN_GAP = 8;
+	protected static ref array<vector> s_aSpawnClaims;
+	protected static bool s_bSpawnBusy;
+	protected static vector s_vSpawnTest;
+
+	//------------------------------------------------------------------------------------------------
+	//! Décale le point s'il est à moins de 8 m d'un véhicule, d'un groupe ou d'une apparition déjà posée.
+	static vector Apart(vector pos)
+	{
+		vector origin = Ground(pos);
+		for (int i = 0; i < 12; i++)
+		{
+			vector candidate = origin;
+			if (i > 0)
+				candidate = RingAround(origin, i - 1, SPAWN_GAP, 0.15, SPAWN_GAP);
+
+			if (SpawnTaken(candidate))
+				continue;
+
+			ClaimSpawn(candidate);
+			return candidate;
+		}
+
+		vector last = Ground(origin + Vector(SPAWN_GAP, 0, SPAWN_GAP));
+		ClaimSpawn(last);
+		return last;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static void ClaimSpawn(vector pos)
+	{
+		if (!s_aSpawnClaims)
+			s_aSpawnClaims = {};
+
+		s_aSpawnClaims.Insert(pos);
+		if (s_aSpawnClaims.Count() > 48)
+			s_aSpawnClaims.RemoveOrdered(0);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool SpawnTaken(vector pos)
+	{
+		if (s_aSpawnClaims)
+		{
+			foreach (vector claimed : s_aSpawnClaims)
+			{
+				if (vector.DistanceXZ(claimed, pos) < SPAWN_GAP)
+					return true;
+			}
+		}
+
+		BaseWorld world = GetGame().GetWorld();
+		if (!world)
+			return false;
+
+		s_bSpawnBusy = false;
+		s_vSpawnTest = pos;
+		world.QueryEntitiesBySphere(pos, SPAWN_GAP, SeeSpawnBlock, null, EQueryEntitiesFlags.ALL);
+		return s_bSpawnBusy;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool SeeSpawnBlock(IEntity ent)
+	{
+		if (!ent)
+			return true;
+
+		if (vector.DistanceXZ(ent.GetOrigin(), s_vSpawnTest) >= SPAWN_GAP)
+			return true;
+
+		if (Vehicle.Cast(ent) || SCR_AIGroup.Cast(ent))
+		{
+			s_bSpawnBusy = true;
+			return false;
+		}
+
+		return true;
+	}
+
 	//------------------------------------------------------------------------------------------------
 	//! Groupe IA depuis un prefab de groupe, limité à maxUnits membres.
 	static SCR_AIGroup SpawnGroup(ResourceName prefab, vector pos, int maxUnits)
@@ -1448,7 +1692,7 @@ class HAM_Util
 		EntitySpawnParams params = new EntitySpawnParams();
 		params.TransformMode = ETransformMode.WORLD;
 		Math3D.MatrixIdentity4(params.Transform);
-		params.Transform[3] = Ground(pos);
+		params.Transform[3] = Apart(Ground(pos));
 
 		SCR_AIGroup.IgnoreSpawning(true);
 		SCR_AIGroup group = SCR_AIGroup.Cast(GetGame().SpawnEntityPrefab(resource, GetGame().GetWorld(), params));
@@ -1465,6 +1709,7 @@ class HAM_Util
 		KeepAwake(group);
 		Forget(group);
 		GetGame().GetCallqueue().CallLater(ForgetGroup, 2500, false, group);
+		GetGame().GetCallqueue().CallLater(SeparateFreshGroup, 800, false, group);
 		return group;
 	}
 
@@ -1484,7 +1729,9 @@ class HAM_Util
 
 		vector at = pos;
 		if (onGround)
-			at = Ground(pos);
+			at = Apart(Ground(pos));
+		else
+			at = Apart(pos);
 
 		EntitySpawnParams params = new EntitySpawnParams();
 		params.TransformMode = ETransformMode.WORLD;
@@ -1517,7 +1764,18 @@ class HAM_Util
 		KeepAwake(group);
 		Forget(group);
 		GetGame().GetCallqueue().CallLater(ForgetGroup, 2500, false, group);
+		GetGame().GetCallqueue().CallLater(SeparateFreshGroup, 800, false, group);
 		return group;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Les hommes d'un groupe qui viennent de naître au même point sont mis en cercle.
+	static void SeparateFreshGroup(SCR_AIGroup group)
+	{
+		if (!group)
+			return;
+
+		SeparateNearOrigin(group.GetOrigin(), 3.2, 2.2);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1855,6 +2113,245 @@ class HAM_Util
 			return true;
 
 		return width >= minWidth;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Chemin de route entre deux bases. Les pistes comptent. Le dernier tronçon rejoint la base hors chaussée.
+	static bool RoadRoute(vector from, vector to, notnull array<vector> route, float minWidth = 0)
+	{
+		route.Clear();
+		vector start;
+		vector end;
+		if (!RoadPoint(from, 800, start, minWidth))
+			return false;
+
+		if (!RoadPoint(to, 800, end, minWidth))
+			return false;
+
+		RoadNetworkManager roads = RoadManager();
+		if (!roads)
+			return false;
+
+		vector cursor = start;
+		PushRoutePoint(route, Ground(start), 20);
+		int hops = 0;
+		while (hops < 48 && vector.DistanceXZ(cursor, end) >= 50)
+		{
+			hops++;
+			vector next;
+			if (!roads.GetReachableWaypointInRoad(cursor, end, 450, next))
+				break;
+
+			next = Ground(next);
+			if (IsWater(next) || vector.DistanceXZ(next, cursor) < 20)
+				break;
+
+			PushRoutePoint(route, next, 40);
+			cursor = next;
+		}
+
+		if (route.Count() < 2)
+			WalkRoadChain(roads, start, end, route, minWidth);
+
+		PushRoutePoint(route, Ground(end), 25);
+		PushRoutePoint(route, Ground(to), 25);
+		return route.Count() > 1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Enchaîne les tronçons quand le point atteignable du moteur ne progresse pas.
+	protected static void WalkRoadChain(RoadNetworkManager roads, vector start, vector end, notnull array<vector> route, float minWidth)
+	{
+		BaseRoad road;
+		float dist;
+		if (!FindRoad(roads, start, minWidth, road, dist) || !road)
+			return;
+
+		BaseRoad previous;
+		vector cursor = start;
+		int hops = 0;
+		int stalled = 0;
+		while (hops < 48 && vector.DistanceXZ(cursor, end) >= 50)
+		{
+			hops++;
+			array<vector> points = {};
+			road.GetPoints(points);
+			if (points.Count() < 2)
+				return;
+
+			int nearest = ClosestRoadIndex(points, cursor);
+			int dir = RoadDirection(points, nearest, end);
+			int index = nearest;
+			int guard = 0;
+			float before = vector.DistanceXZ(cursor, end);
+			while (guard < points.Count())
+			{
+				guard++;
+				vector point = Ground(points[index]);
+				if (!IsWater(point))
+					PushRoutePoint(route, point, 55);
+
+				cursor = point;
+				if (vector.DistanceXZ(cursor, end) < 50)
+					return;
+
+				int next = index + dir;
+				if (next < 0 || next >= points.Count())
+					break;
+
+				index = next;
+			}
+
+			if (vector.DistanceXZ(cursor, end) > before - 15)
+				stalled++;
+
+			if (stalled > 4)
+				return;
+
+			BaseRoad nextRoad = ContinueRoad(roads, cursor, road, previous, end, minWidth);
+			if (!nextRoad)
+				return;
+
+			previous = road;
+			road = nextRoad;
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Points de la route la plus proche, pour une patrouille qui reste sur la chaussée.
+	static bool RoadPolyline(vector near, notnull array<vector> route, float minWidth = 4)
+	{
+		route.Clear();
+		vector start;
+		if (!RoadPoint(near, 80, start, minWidth) || !VehicleSpot(start))
+			return false;
+
+		RoadNetworkManager roads = RoadManager();
+		if (!roads)
+			return false;
+
+		BaseRoad road;
+		float dist;
+		if (!FindRoad(roads, start, minWidth, road, dist) || !road)
+			return false;
+
+		array<vector> points = {};
+		road.GetPoints(points);
+		if (points.Count() < 2)
+			return false;
+
+		int nearest = ClosestRoadIndex(points, start);
+		int dir = 1;
+		int half = points.Count() / 2;
+		if (nearest > half)
+			dir = -1;
+
+		int index = nearest;
+		int guard = 0;
+		while (guard < points.Count() && route.Count() < 8)
+		{
+			guard++;
+			vector point = Ground(points[index]);
+			if (!IsWater(point))
+				PushRoutePoint(route, point, 25);
+
+			index = index + dir;
+			if (index < 0 || index >= points.Count())
+				break;
+		}
+
+		return route.Count() > 1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static RoadNetworkManager RoadManager()
+	{
+		SCR_AIWorld aiWorld = SCR_AIWorld.Cast(GetGame().GetAIWorld());
+		if (!aiWorld)
+			return null;
+
+		return aiWorld.GetRoadNetworkManager();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static void PushRoutePoint(notnull array<vector> route, vector point, float gap)
+	{
+		if (!route.IsEmpty() && vector.DistanceXZ(route[route.Count() - 1], point) < gap)
+			return;
+
+		route.Insert(point);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static int ClosestRoadIndex(notnull array<vector> points, vector pos)
+	{
+		int best = 0;
+		float bestSq = -1;
+		for (int i = 0; i < points.Count(); i++)
+		{
+			float distSq = vector.DistanceSqXZ(points[i], pos);
+			if (bestSq >= 0 && distSq >= bestSq)
+				continue;
+
+			bestSq = distSq;
+			best = i;
+		}
+
+		return best;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static int RoadDirection(notnull array<vector> points, int nearest, vector end)
+	{
+		int last = points.Count() - 1;
+		if (nearest >= last)
+			return -1;
+
+		if (nearest <= 0)
+			return 1;
+
+		float prevDist = vector.DistanceSqXZ(points[nearest - 1], end);
+		float nextDist = vector.DistanceSqXZ(points[nearest + 1], end);
+		if (prevDist < nextDist)
+			return -1;
+
+		return 1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static BaseRoad ContinueRoad(RoadNetworkManager roads, vector cursor, BaseRoad current, BaseRoad previous, vector end, float minWidth)
+	{
+		array<BaseRoad> around = {};
+		vector span = "70 40 70";
+		roads.GetRoadsInAABB(cursor - span, cursor + span, around);
+		BaseRoad best;
+		float bestDist = vector.DistanceXZ(cursor, end);
+		foreach (BaseRoad candidate : around)
+		{
+			if (!candidate || candidate == current || candidate == previous)
+				continue;
+
+			if (!IsWideEnough(candidate, minWidth))
+				continue;
+
+			array<vector> points = {};
+			candidate.GetPoints(points);
+			foreach (vector point : points)
+			{
+				float hop = vector.DistanceXZ(point, cursor);
+				if (hop < 12 || hop > 180)
+					continue;
+
+				float remain = vector.DistanceXZ(point, end);
+				if (remain >= bestDist - 10)
+					continue;
+
+				bestDist = remain;
+				best = candidate;
+			}
+		}
+
+		return best;
 	}
 
 	//------------------------------------------------------------------------------------------------

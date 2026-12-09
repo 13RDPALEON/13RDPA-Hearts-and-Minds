@@ -7,6 +7,7 @@ modded class SCR_ContextActionsEditorComponent
 	protected ref HAM_CopyLoadoutContextAction m_HAM_CopyLoadoutAction;
 	protected ref HAM_PasteLoadoutContextAction m_HAM_PasteLoadoutAction;
 	protected ref HAM_AIGarrisonBuildingContextAction m_HAM_GarrisonBuildingAction;
+	protected ref HAM_ShowTrackedUnitsContextAction m_HAM_ShowTrackedUnitsAction;
 
 	//------------------------------------------------------------------------------------------------
 	override int GetActions(out notnull array<SCR_BaseEditorAction> actions)
@@ -52,10 +53,20 @@ modded class SCR_ContextActionsEditorComponent
 			m_HAM_GarrisonBuildingAction.HAM_InitInfo(garrisonInfo);
 		}
 
+		if (!m_HAM_ShowTrackedUnitsAction)
+		{
+			m_HAM_ShowTrackedUnitsAction = new HAM_ShowTrackedUnitsContextAction();
+			SCR_UIInfo unitsInfo = new SCR_UIInfo();
+			unitsInfo.SetName("Supprimer les fantômes ennemis");
+			unitsInfo.SetDescription("Retire les unités US qui ne font pas partie des groupes de la mission. Les garnisons en cours restent.");
+			m_HAM_ShowTrackedUnitsAction.HAM_InitInfo(unitsInfo);
+		}
+
 		actions.Insert(m_HAM_DumpMannequinAction);
 		actions.Insert(m_HAM_CopyLoadoutAction);
 		actions.Insert(m_HAM_PasteLoadoutAction);
 		actions.Insert(m_HAM_GarrisonBuildingAction);
+		actions.Insert(m_HAM_ShowTrackedUnitsAction);
 		return actions.Count();
 	}
 }

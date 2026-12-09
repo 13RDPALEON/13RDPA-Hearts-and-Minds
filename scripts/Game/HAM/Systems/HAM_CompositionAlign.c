@@ -27,7 +27,9 @@ modded class SCR_SlotCompositionComponent
 {
 	override void EOnInit(IEntity owner)
 	{
-		if (HAM_CompositionAlign.Hold())
+		// Pose du script : on laisse le jeu coller la pièce au sol.
+		// Prefab déjà dans le calque : on ne rappelle pas l'alignement, il le déplace.
+		if (HAM_CompositionAlign.Hold() || !HAM_Util.IsSpawning())
 			return;
 
 		super.EOnInit(owner);

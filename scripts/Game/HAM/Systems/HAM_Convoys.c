@@ -116,12 +116,19 @@ class HAM_Convoys
 			parkKind = "repli DryAround";
 
 		Print(string.Format("[13RDPA H&M] Convoi joueur %1 : %2 -> %3, position %4 (%5)", HAM_Util.PlayerTag(playerId), fromBase, toBase, park, parkKind), LogLevel.NORMAL);
-		vector roadEnd;
-		bool dryRoad = HAM_Util.RoadPoint(convoy.m_vTarget, 250, roadEnd) && !HAM_Util.IsNearWater(roadEnd);
-		if (!dryRoad)
-			roadEnd = HAM_Util.ParkSpot(convoy.m_vTarget);
+		array<vector> route = {};
+		if (!HAM_Util.RoadRoute(park, convoy.m_vTarget, route))
+		{
+			source.Add(HAM_EResource.MEN, men);
+			if (sourceCell)
+				HAM_Logistics.CheckHold(sourceCell);
 
-		vector heading = roadEnd - park;
+			HAM_Net.NotifyPlayer(playerId, "Convoi", "Pas de route entre ces deux bases. Le convoi n'est pas parti.", 8);
+			return false;
+		}
+
+		vector roadEnd = route[route.Count() - 1];
+		vector heading = roadEnd - route[0];
 		heading[1] = 0;
 		float yaw = 0;
 		if (heading.Length() > 1)
@@ -136,10 +143,9 @@ class HAM_Convoys
 				load = remaining;
 
 			remaining -= load;
-			vector slot = park;
+			vector slot = route[0];
 			if (i > 0)
-				slot = HAM_Util.ConvoySlot(origin, park, along, i);
-			array<vector> route = {roadEnd};
+				slot = HAM_Util.ConvoySlot(origin, route[0], along, i);
 			Vehicle vehicle = HAM_Garrison.SpawnCrewedVehicle(vehiclePrefab, slot, yaw, false, route, HAM_Units.WP_MOVE, 30, convoy.m_aGroups, false, HAM_Units.GROUP_PLAYER_CONVOY);
 			if (!vehicle)
 			{

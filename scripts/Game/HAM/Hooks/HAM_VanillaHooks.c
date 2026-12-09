@@ -604,6 +604,7 @@ class HAM_RadioLink
 			hqRange = 3000;
 
 		hq.HAM_PublishRadio(hqRange, key);
+		SCR_CampaignMilitaryBaseComponent designated = HAM_Mission.DesignatedHqBase();
 		hqRange = BaseRange(hq);
 		vector hqPos = hq.GetOwner().GetOrigin();
 
@@ -631,6 +632,32 @@ class HAM_RadioLink
 
 			campaignBase.HAM_PublishRadio(need, key);
 			linked++;
+		}
+
+		if (designated && designated != hq && designated.GetOwner())
+		{
+			float designatedRange = 3000;
+			vector designatedPos = HAM_Util.WorldOrigin(designated.GetOwner());
+			float fromStart = vector.DistanceXZ(designatedPos, HAM_Util.WorldOrigin(hq.GetOwner())) + 50;
+			if (fromStart > designatedRange)
+				designatedRange = fromStart;
+
+			foreach (SCR_MilitaryBaseComponent listedAgain : bases)
+			{
+				SCR_CampaignMilitaryBaseComponent playerBase = SCR_CampaignMilitaryBaseComponent.Cast(listedAgain);
+				if (!playerBase || playerBase == designated || !playerBase.GetOwner())
+					continue;
+
+				Faction playerFaction = playerBase.GetFaction();
+				if (!playerFaction || !HAM_Units.IsPlayerFaction(playerFaction.GetFactionKey()))
+					continue;
+
+				float dist = vector.DistanceXZ(designatedPos, HAM_Util.WorldOrigin(playerBase.GetOwner())) + 50;
+				if (dist > designatedRange)
+					designatedRange = dist;
+			}
+
+			designated.HAM_PublishRadio(designatedRange, key);
 		}
 
 		RefreshWorldRadios();

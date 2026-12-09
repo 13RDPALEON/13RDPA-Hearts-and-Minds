@@ -329,9 +329,13 @@ class HAM_Credit
 			return;
 
 		SCR_CampaignMilitaryBaseComponent home = HAM_Mission.FindBaseNear(cell.Pos(), 120);
-		HAM_MasterLinkComponent link = LinkOn(home);
 		int left = amount;
-		if (link)
+		IEntity depot = VanillaDepot(cell);
+		if (depot)
+			left -= PourStorage(depot, left);
+
+		HAM_MasterLinkComponent link = LinkOn(home);
+		if (link && left > 0)
 			left -= link.PourCappedSupplies(left);
 
 		OverflowSupplies(cell.Pos(), left, reason, home);
@@ -356,6 +360,28 @@ class HAM_Credit
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Dépôt vanilla déjà posé sur un esclave de la cellule. Pas un second prefab.
+	protected static IEntity VanillaDepot(HAM_Cell cell)
+	{
+		if (!cell)
+			return null;
+
+		foreach (HAM_Point slave : cell.m_aSlaves)
+		{
+			if (!slave || !slave.m_Def || slave.m_Def.m_eType != HAM_EMasterType.SUPPLY_VANILLA)
+				continue;
+
+			if (slave.m_Prop)
+				return slave.m_Prop;
+		}
+
+		if (cell.m_Master && cell.m_Master.m_Def && cell.m_Master.m_Def.m_eType == HAM_EMasterType.SUPPLY_VANILLA && cell.m_Master.m_Prop)
+			return cell.m_Master.m_Prop;
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	static int PourStorage(IEntity node, int amount)
 	{
 		if (!node || amount <= 0)
@@ -363,7 +389,41 @@ class HAM_Credit
 
 		IEntity storage = HAM_Mission.FindSupplyStorage(node);
 		if (!storage)
-			return 0;
+			storage = node;
+
+		SCR_ResourceComponent resources = SCR_ResourceComponent.Cast(storage.FindComponent(SCR_ResourceComponent));
+		if (!resources)
+			resources = SCR_ResourceComponent.Cast(node.FindComponent(SCR_ResourceComponent));
+
+		if (resources)
+		{
+			SCR_ResourceEncapsulator enc = resources.GetEncapsulator(EResourceType.SUPPLIES);
+			if (enc && enc.GetContainerCount() > 0)
+			{
+				float before = enc.GetAggregatedResourceValue();
+				float room = enc.GetAggregatedMaxResourceValue() - before;
+				if (room < 1)
+					return 0;
+
+				int take = amount;
+				if (take > room)
+					take = Math.Floor(room);
+
+				if (take <= 0)
+					return 0;
+
+				enc.RequestGeneration(take);
+				int added = Math.Round(enc.GetAggregatedResourceValue() - before);
+				if (added < 0)
+					added = 0;
+
+				if (added > take)
+					added = take;
+
+				if (added > 0)
+					return added;
+			}
+		}
 
 		return PourContainer(ContainerOn(storage), amount);
 	}

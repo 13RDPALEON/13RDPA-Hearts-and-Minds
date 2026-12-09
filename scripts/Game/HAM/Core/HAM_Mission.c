@@ -309,6 +309,9 @@ class HAM_Mission
 		BuildState();
 		FindConflictBases();
 		HAM_Save.Load();
+		// Avant les garnisons : la persistance du monde a pu ramener des US de la session précédente.
+		HAM_Garrison.PurgeUntrackedEnemies();
+		GetGame().GetCallqueue().CallLater(HAM_Garrison.PurgeUntrackedEnemiesLater, 2000, false);
 		PlaceZonePrefabs();
 		HAM_SideMissions.DropPersisted();
 		GetGame().GetCallqueue().CallLater(HAM_SideMissions.DropPersisted, 2000, false);
@@ -338,6 +341,7 @@ class HAM_Mission
 		s_aPlayerIds = {};
 		s_aPlayerBodies = {};
 		MarkClientsDirty();
+		GetGame().GetCallqueue().CallLater(HAM_Garrison.PurgeEmptyGroups, 10000, false);
 		GetGame().GetCallqueue().CallLater(HAM_VehiclePersist.Apply, 4000, false);
 		GetGame().GetCallqueue().CallLater(HAM_VehiclePersist.ScanHq, 8000, false);
 		ArmSessionLoops();
@@ -617,12 +621,22 @@ class HAM_Mission
 			if (point.m_Def.m_eType == HAM_EMasterType.SUPPLY_VANILLA)
 			{
 				vector spot = point.Pos();
-				IEntity cache = ReuseNear(spot, "253C2F12F79B289D");
+				float reach = point.Radius();
+				if (reach < 400)
+					reach = 400;
+
+				IEntity cache = ReuseNear(spot, "253C2F12F79B289D", reach);
 				if (!cache)
-					cache = ExistingSupply(spot);
+					cache = ExistingSupply(spot, reach);
+				if (cache)
+					cache = SupplyRoot(cache);
+
 				if (!cache)
 				{
+					// Rien dans la zone : on pose au point de la carte, sans décaler vers un sol « sec ».
+					HAM_CompositionAlign.Begin();
 					cache = HAM_Util.Spawn(HAM_Units.SUPPLY_CACHE_US, spot, 0);
+					HAM_CompositionAlign.End();
 					if (cache)
 						CountZonePrefab(true);
 					else
@@ -630,7 +644,7 @@ class HAM_Mission
 				}
 				else
 				{
-					HAM_Util.Forget(cache);
+					// Préfab déjà dans le monde : on ne le retire pas de la sauvegarde, on ne le remplace pas.
 					CountZonePrefab(false);
 				}
 
@@ -647,7 +661,7 @@ class HAM_Mission
 
 			if (point.m_Def.m_eType == HAM_EMasterType.SUPPLY_PERSONAL)
 			{
-				IEntity actions = ReuseNear(point.Pos(), "7178DA7410FD44E1");
+				IEntity actions = ReuseNear(point.Pos(), "7178DA7410FD44E1", 200);
 				if (actions)
 				{
 					HAM_Util.Forget(actions);
@@ -717,12 +731,16 @@ class HAM_Mission
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Le prefab de la zone, dans les 200 m du centre. S'il est plus près d'une autre zone du même type, on le laisse.
-	protected static IEntity ReuseNear(vector spot, string token)
+	//! Le prefab de la zone, dans reach mètres du centre. S'il est plus près d'une autre zone du même type, on le laisse.
+	//! L'eau ne l'écarte pas : un dépôt de port est souvent au ras de la mer.
+	protected static IEntity ReuseNear(vector spot, string token, float reach)
 	{
+		if (reach < 80)
+			reach = 80;
+
 		s_aReuseHits = {};
 		s_sReuseToken = token;
-		GetGame().GetWorld().QueryEntitiesBySphere(spot, 200, SeeReuse);
+		GetGame().GetWorld().QueryEntitiesBySphere(spot, reach, SeeReuse, null, EQueryEntitiesFlags.ALL);
 
 		IEntity best = null;
 		float bestSq = 0;
@@ -731,7 +749,7 @@ class HAM_Mission
 			if (!ent)
 				continue;
 
-			float distSq = vector.DistanceSqXZ(ent.GetOrigin(), spot);
+			float distSq = vector.DistanceSqXZ(HAM_Util.WorldOrigin(ent), spot);
 			if (!best || distSq < bestSq)
 			{
 				best = ent;
@@ -739,7 +757,7 @@ class HAM_Mission
 			}
 		}
 
-		if (best && CloserSameZone(spot, best.GetOrigin(), token))
+		if (best && CloserSameZone(spot, HAM_Util.WorldOrigin(best), token))
 			return null;
 
 		return best;
@@ -789,18 +807,22 @@ class HAM_Mission
 			return true;
 
 		string prefabName = ent.GetPrefabData().GetPrefabName();
-		if (prefabName.Contains("CampaignRemnantsSupplyDepot") || prefabName.Contains("SupplyStack_01") || prefabName.Contains("HAM_SupplyDepot") || prefabName.Contains("SupplyStorage_S_US") || prefabName.Contains("SupplyStorage_Base.et"))
+		if (prefabName.Contains("CampaignRemnantsSupplyDepot") || prefabName.Contains("SupplyStack_01") || prefabName.Contains("HAM_SupplyDepot") || prefabName.Contains("SupplyStorage_S_US") || prefabName.Contains("SupplyStorage_Base.et") || prefabName.Contains("SupplyCache") || prefabName.Contains("Storage_Supplies"))
 			s_aOldSupply.Insert(ent);
 
 		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Dépôt déjà dans la zone : on le garde là où il est.
-	protected static IEntity ExistingSupply(vector spot)
+	//! Dépôt déjà dans la zone : on le garde là où il est. GetOrigin est local dès qu'il y a un parent.
+	//! L'eau n'élimine pas le candidat.
+	protected static IEntity ExistingSupply(vector spot, float reach)
 	{
+		if (reach < 80)
+			reach = 80;
+
 		s_aOldSupply = {};
-		GetGame().GetWorld().QueryEntitiesBySphere(spot, 200, SeeOldSupply);
+		GetGame().GetWorld().QueryEntitiesBySphere(spot, reach, SeeOldSupply, null, EQueryEntitiesFlags.ALL);
 
 		IEntity best;
 		float bestSq;
@@ -809,7 +831,7 @@ class HAM_Mission
 			if (!ent)
 				continue;
 
-			float distSq = vector.DistanceSqXZ(ent.GetOrigin(), spot);
+			float distSq = vector.DistanceSqXZ(HAM_Util.WorldOrigin(ent), spot);
 			if (!best || distSq < bestSq)
 			{
 				best = ent;
@@ -818,6 +840,57 @@ class HAM_Mission
 		}
 
 		return best;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Remonte du caisson jusqu'au prefab de dépôt, pas jusqu'à la base ou au calque.
+	protected static IEntity SupplyRoot(IEntity ent)
+	{
+		if (!ent)
+			return null;
+
+		IEntity best = ent;
+		IEntity node = ent;
+		int guard = 0;
+		while (node && guard < 6)
+		{
+			guard++;
+			if (SupplyComposition(node))
+				best = node;
+
+			IEntity parent = node.GetParent();
+			if (!parent || BasePrefab(parent) || !SupplyComposition(parent))
+				break;
+
+			node = parent;
+		}
+
+		return best;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool BasePrefab(IEntity ent)
+	{
+		if (!ent || !ent.GetPrefabData())
+			return false;
+
+		string name = ent.GetPrefabData().GetPrefabName();
+		string copy = name.Substring(0, name.Length());
+		return copy.Contains("MilitaryBase") || copy.Contains("HAM_MasterBase") || copy.Contains("HAM_HQBase");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool SupplyComposition(IEntity ent)
+	{
+		if (!ent || !ent.GetPrefabData())
+			return false;
+
+		string name = ent.GetPrefabData().GetPrefabName();
+		string copy = name.Substring(0, name.Length());
+		if (copy.Contains("253C2F12F79B289D") || copy.Contains("SupplyCache") || copy.Contains("SupplyStorage") || copy.Contains("Storage_Supplies") || copy.Contains("HAM_SupplyDepot") || copy.Contains("CampaignRemnantsSupplyDepot") || copy.Contains("SupplyStack_01"))
+			return true;
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -851,7 +924,6 @@ class HAM_Mission
 		if (!owner)
 			return;
 
-		vector pos = owner.GetOrigin();
 		foreach (HAM_Point point : s_aPoints)
 		{
 			if (!point || !point.m_Def || !point.m_Prop || point.m_Def.m_eType != HAM_EMasterType.SUPPLY_VANILLA)
@@ -860,7 +932,11 @@ class HAM_Mission
 			if (HAM_Save.SupplyArmed(point.m_Def.m_sName))
 				continue;
 
-			if (vector.DistanceXZ(point.m_Prop.GetOrigin(), pos) > 40)
+			float reach = point.Radius();
+			if (reach < 80)
+				reach = 80;
+
+			if (vector.DistanceXZ(HAM_Util.WorldOrigin(point.m_Prop), HAM_Util.WorldOrigin(owner)) > reach)
 				continue;
 
 			RearmVanillaSupply(point.m_Prop);
@@ -1230,8 +1306,8 @@ class HAM_Mission
 			return string.Empty;
 
 		string nearestName = string.Empty;
-		float best = 1600;
-		vector pos = cache.GetOrigin();
+		float best = -1;
+		vector pos = HAM_Util.WorldOrigin(cache);
 		foreach (HAM_Point point : s_aPoints)
 		{
 			if (!point || !point.m_Def || point.m_Def.m_eType != HAM_EMasterType.SUPPLY_VANILLA)
@@ -1240,8 +1316,15 @@ class HAM_Mission
 			if (point.m_Prop == cache)
 				return point.m_Def.m_sName;
 
+			float limit = point.Radius();
+			if (limit < 400)
+				limit = 400;
+
 			float dist = vector.DistanceSqXZ(point.Pos(), pos);
-			if (dist >= best)
+			if (dist > limit * limit)
+				continue;
+
+			if (best >= 0 && dist >= best)
 				continue;
 
 			best = dist;
@@ -1305,16 +1388,35 @@ class HAM_Mission
 	//------------------------------------------------------------------------------------------------
 	static IEntity FindSupplyStorage(IEntity node)
 	{
+		IEntity named = FindNamedSupply(node);
+		if (named)
+			return named;
+
+		IEntity hosted = FindSupplyHost(node);
+		if (hosted)
+			return hosted;
+
+		return ClimbSupplyHost(node);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static IEntity FindNamedSupply(IEntity node)
+	{
 		if (!node)
 			return null;
 
-		if (node.GetPrefabData() && node.GetPrefabData().GetPrefabName().Contains("Storage_Supplies"))
-			return node;
+		if (node.GetPrefabData())
+		{
+			string name = node.GetPrefabData().GetPrefabName();
+			string copy = name.Substring(0, name.Length());
+			if (copy.Contains("Storage_Supplies") || copy.Contains("SupplyStorage"))
+				return node;
+		}
 
 		IEntity child = node.GetChildren();
 		while (child)
 		{
-			IEntity found = FindSupplyStorage(child);
+			IEntity found = FindNamedSupply(child);
 			if (found)
 				return found;
 
@@ -1322,6 +1424,66 @@ class HAM_Mission
 		}
 
 		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static IEntity FindSupplyHost(IEntity node)
+	{
+		if (!node)
+			return null;
+
+		if (HasSupplyContainer(node))
+			return node;
+
+		IEntity child = node.GetChildren();
+		while (child)
+		{
+			IEntity found = FindSupplyHost(child);
+			if (found)
+				return found;
+
+			child = child.GetSibling();
+		}
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Le composant est parfois sur le parent du caisson qu'on a trouvé.
+	protected static IEntity ClimbSupplyHost(IEntity node)
+	{
+		IEntity cursor = node;
+		int guard = 0;
+		while (cursor && guard < 6)
+		{
+			guard++;
+			if (HasSupplyContainer(cursor))
+				return cursor;
+
+			IEntity parent = cursor.GetParent();
+			if (!parent || BasePrefab(parent))
+				break;
+
+			cursor = parent;
+		}
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool HasSupplyContainer(IEntity node)
+	{
+		if (!node)
+			return false;
+
+		SCR_ResourceComponent resources = SCR_ResourceComponent.Cast(node.FindComponent(SCR_ResourceComponent));
+		if (!resources)
+			return false;
+
+		if (resources.GetEncapsulator(EResourceType.SUPPLIES))
+			return true;
+
+		return resources.GetContainer(EResourceType.SUPPLIES) != null;
 	}
 
 	//------------------------------------------------------------------------------------------------

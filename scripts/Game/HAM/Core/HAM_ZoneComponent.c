@@ -101,7 +101,7 @@ class HAM_ZoneComponent : ScriptComponent
 			if (!zone || zone.m_iRole != role || !zone.GetOwner())
 				continue;
 
-			float distSq = vector.DistanceSq(zone.GetOwner().GetOrigin(), pos);
+			float distSq = vector.DistanceSq(HAM_Util.WorldOrigin(zone.GetOwner()), pos);
 			if (distSq > bestSq)
 				continue;
 

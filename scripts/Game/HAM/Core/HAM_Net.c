@@ -863,6 +863,48 @@ modded class SCR_PlayerController
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Le GM retire les US qui ne sont pas une garnison, une patrouille ou une mission en cours.
+	void HAM_PurgeGhostEnemies()
+	{
+		if (!Replication.IsServer())
+		{
+			Rpc(HAM_RpcAskPurgeGhosts);
+			return;
+		}
+
+		int removed = HAM_Garrison.PurgeUntrackedEnemies();
+		HAM_SendPurgeResult(removed);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	[RplRpc(RplChannel.Reliable, RplRcver.Server)]
+	protected void HAM_RpcAskPurgeGhosts()
+	{
+		int removed = HAM_Garrison.PurgeUntrackedEnemies();
+		HAM_SendPurgeResult(removed);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void HAM_SendPurgeResult(int removed)
+	{
+		if (GetPlayerId() == SCR_PlayerController.GetLocalPlayerId())
+			HAM_RpcPurgeResult(removed);
+		else
+			Rpc(HAM_RpcPurgeResult, removed);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
+	protected void HAM_RpcPurgeResult(int removed)
+	{
+		string text = "Aucun ennemi hors mission.";
+		if (removed > 0)
+			text = string.Format("%1 ennemis hors mission supprimés.", removed);
+
+		SCR_HintManagerComponent.ShowCustomHint(text, "Fantômes", 8);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! Tableau : demande des données de la base où le tableau est posé.
 	void HAM_AskBoard(RplId boardId)
 	{

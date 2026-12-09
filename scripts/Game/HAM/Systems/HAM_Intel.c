@@ -337,7 +337,10 @@ class HAM_Intel
 			if (reach > 80)
 				floor = 22;
 
-			vector spot = HAM_Util.CivilianSpot(center, floor, reach);
+			vector spot;
+			if (!HAM_Util.FindCivilianSpot(center, floor, reach, spot))
+				continue;
+
 			if (HAM_Util.IsNearWater(spot) || !HAM_Util.OutOfBuildings(spot))
 				continue;
 
@@ -646,11 +649,12 @@ class HAM_Intel
 		if (floor < 6)
 			floor = 6;
 
-		vector spot = HAM_Util.CivilianSpot(wave.m_vCenter, floor, reach);
-		if (!HAM_Util.FootSpot(spot))
-			spot = HAM_Util.CivilianSpot(wave.m_vCenter, reach, reach + 25);
+		vector spot;
+		bool found = HAM_Util.FindCivilianSpot(wave.m_vCenter, floor, reach, spot);
+		if (!found)
+			found = HAM_Util.FindCivilianSpot(wave.m_vCenter, reach, reach + 25, spot);
 
-		if (!HAM_Util.FootSpot(spot))
+		if (!found)
 		{
 			if (wave.m_iLeft > 0)
 				GetGame().GetCallqueue().CallLater(SpawnNextCivilian, 400, false, wave);
@@ -749,30 +753,25 @@ class HAM_Intel
 			reach = 90;
 
 		HAM_Util.ClearWaypoints(group);
-		vector origin = group.GetOrigin();
+		vector origin = HAM_Util.WorldOrigin(group);
 		int given = 0;
 		for (int step = 0; step < 8 && given < 3; step++)
 		{
-			vector spot = HAM_Util.CivilianSpot(wave.m_vCenter, 30, reach);
-			if (!HAM_Util.FootSpot(spot))
+			vector spot;
+			if (!HAM_Util.FindCivilianSpot(wave.m_vCenter, 30, reach, spot))
 				continue;
 
-			HAM_Util.SnapToNavmesh(group, spot);
+			if (!HAM_Util.SnapToNavmesh(group, spot))
+				continue;
+
+			if (HAM_Util.IsNearWater(spot) || !HAM_Util.OutOfBuildings(spot))
+				continue;
+
 			if (vector.DistanceXZ(spot, origin) < 20)
 				continue;
 
 			HAM_Util.Order(group, HAM_Units.WP_MOVE, spot, 10);
 			given++;
-		}
-
-		if (given < 1)
-		{
-			vector spot = HAM_Util.DryAround(origin, 40, reach);
-			if (HAM_Util.FootSpot(spot))
-			{
-				HAM_Util.SnapToNavmesh(group, spot);
-				HAM_Util.Order(group, HAM_Units.WP_MOVE, spot, 10);
-			}
 		}
 
 		wave.m_vAnchor = origin;
@@ -894,7 +893,10 @@ class HAM_Intel
 			if (!stacked)
 				continue;
 
-			vector spot = HAM_Util.CivilianSpot(wave.m_vCenter, floor, wave.m_fRadius * 0.7);
+			vector spot;
+			if (!HAM_Util.FindCivilianSpot(wave.m_vCenter, floor, wave.m_fRadius * 0.7, spot))
+				continue;
+
 			if (HAM_Util.IsNearWater(spot))
 				continue;
 
@@ -1275,25 +1277,11 @@ class HAM_Intel
 			return;
 
 		array<vector> route = {};
-		int stops = Math.RandomInt(2, 4);
-		for (int step = 0; step < stops; step++)
-		{
-			vector sample = HAM_Util.RandomAround(origin, 40, reach);
-			vector stop;
-			if (!HAM_Util.RoadPoint(sample, 80, stop) || !HAM_Util.VehicleSpot(stop))
-				continue;
-
-			if (vector.DistanceXZ(stop, road) < 40)
-				continue;
-
-			route.Insert(stop);
-		}
-
-		if (route.IsEmpty())
-			route.Insert(road);
+		if (!HAM_Util.RoadPolyline(road, route))
+			return;
 
 		ResourceName prefab = TrafficPrefab(Math.RandomInt(0, 4));
-		Vehicle vehicle = HAM_Garrison.SpawnCrewedVehicle(prefab, road, Math.RandomFloat(0, 360), false, route, HAM_Units.WP_MOVE, 30, null, false, ResourceName.Empty);
+		Vehicle vehicle = HAM_Garrison.SpawnCrewedVehicle(prefab, route[0], Math.RandomFloat(0, 360), false, route, HAM_Units.WP_MOVE, 30, null, false, ResourceName.Empty);
 		if (!vehicle)
 			return;
 
@@ -1310,14 +1298,30 @@ class HAM_Intel
 	//! Un groupe civil entre deux zones : une voiture déjà utilisée par la circulation, sinon des piétons.
 	static bool SpawnPassCivilians(vector pos, notnull array<IEntity> into)
 	{
+		HAM_MapPoint probe = new HAM_MapPoint();
+		probe.m_eRole = HAM_ERole.CIVILIANS;
+		HAM_ZoneTune tune = HAM_Settings.Get().TuneFor(probe);
+		int count = 1;
+		if (tune && tune.m_iCivilians == 0)
+			count = 0;
+		else if (tune && tune.m_iCivilians > 0)
+			count = tune.m_iCivilians;
+
+		if (count < 1)
+			return false;
+
 		if (Math.RandomFloat01() < 0.5)
 		{
 			vector road;
-			if (HAM_Util.RoadPoint(pos, 150, road) && HAM_Util.VehicleSpot(road))
+			if (HAM_Util.RoadPoint(pos, 150, road) && HAM_Util.VehicleSpot(road) && HAM_Util.SpawnClearOfPlayers(road))
 			{
 				array<vector> route = {};
-				route.Insert(HAM_Util.RandomAround(road, 400, 900));
-				Vehicle car = HAM_Garrison.SpawnCrewedVehicle(TrafficPrefab(Math.RandomInt(0, 4)), road, Math.RandomFloat(0, 360), false, route, HAM_Units.WP_MOVE, 30, null, false, ResourceName.Empty);
+				if (!HAM_Util.RoadPolyline(road, route))
+					route = {};
+
+				Vehicle car = null;
+				if (!route.IsEmpty())
+					car = HAM_Garrison.SpawnCrewedVehicle(TrafficPrefab(Math.RandomInt(0, 4)), route[0], Math.RandomFloat(0, 360), false, route, HAM_Units.WP_MOVE, 30, null, false, ResourceName.Empty);
 				if (car)
 				{
 					into.Insert(car);
@@ -1326,18 +1330,11 @@ class HAM_Intel
 			}
 		}
 
-		HAM_MapPoint probe = new HAM_MapPoint();
-		probe.m_eRole = HAM_ERole.CIVILIANS;
-		HAM_ZoneTune tune = HAM_Settings.Get().TuneFor(probe);
-		int count = 1;
-		if (tune && tune.m_iCivilians > 0)
-			count = tune.m_iCivilians;
-
 		int spawned = 0;
 		for (int i = 0; i < count; i++)
 		{
-			vector spot = HAM_Util.CivilianSpot(pos, 8, 40);
-			if (!HAM_Util.FieldSpot(spot))
+			vector spot;
+			if (!HAM_Util.FindCivilianSpot(pos, 8, 40, spot))
 				continue;
 
 			SCR_AIGroup solo = CivilianGroup(spot, 1);
@@ -1367,13 +1364,20 @@ class HAM_Intel
 		if (outer < 80)
 			outer = 80;
 
-		for (int attempt = 0; attempt < 8; attempt++)
+		float inner = 120;
+		if (outer <= inner)
+			return false;
+
+		for (int attempt = 0; attempt < 16; attempt++)
 		{
-			vector sample = HAM_Util.RandomAround(origin, 40, outer);
+			vector sample = HAM_Util.RandomAround(origin, inner, outer);
 			if (!HAM_Util.RoadPoint(sample, 80, road) || !HAM_Util.VehicleSpot(road))
 				continue;
 
 			if (vector.DistanceXZ(road, origin) > outer)
+				continue;
+
+			if (!HAM_Util.SpawnClearOfPlayers(road))
 				continue;
 
 			if (TrafficRoadTaken(road))
@@ -2489,6 +2493,24 @@ class HAM_Intel
 	}
 
 	//------------------------------------------------------------------------------------------------
+	protected static string FamilyOffer(vector pos, int playerId)
+	{
+		IEntity body = GetGame().GetPlayerManager().GetPlayerControlledEntity(playerId);
+		vector from = pos;
+		if (body)
+			from = body.GetOrigin();
+
+		string why;
+		if (HAM_SideMissions.OpenFamilyRescue(from, why))
+			return "« Il faut sauver mon mari, ou ma femme. Ils sont retenus tout près. »";
+
+		if (why.IsEmpty())
+			return "« Il n'y a personne à sauver par ici. »";
+
+		return why;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected static string AnswerHelp(IEntity civilian, vector pos, float reputation, int playerId, out bool hold)
 	{
 		hold = false;
@@ -2499,21 +2521,9 @@ class HAM_Intel
 		if (band == 1)
 			return "« Vous ne pouvez pas encore nous aider. »";
 
-		if (band == 3)
-			return "« Je ne peux pas encore vous lancer un service. »";
-
-		if (band == 2)
-		{
-			IEntity body = GetGame().GetPlayerManager().GetPlayerControlledEntity(playerId);
-			vector from = pos;
-			if (body)
-				from = body.GetOrigin();
-
-			if (HAM_SideMissions.OpenFamilyRescue(from))
-				return "« Il faut sauver mon mari, ou ma femme. Ils sont retenus tout près. »";
-
-			return "« Il n'y a personne à sauver par ici. »";
-		}
+		// Palier 2 renvoyait toujours le refus, même quand un esclave pouvait recevoir l'otage.
+		if (band == 2 || band == 3)
+			return FamilyOffer(pos, playerId);
 
 		array<IEntity> mines = {};
 		if (!HAM_Devices.CollectZoneIeds(pos, mines))
